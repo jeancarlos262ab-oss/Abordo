@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/motion.dart';
+import '../../../core/utils/stale_refresh.dart';
+import '../state/owner_providers.dart';
 import 'drivers_tab.dart';
 import 'owner_widgets.dart';
 import 'settings_tab.dart';
@@ -21,15 +24,29 @@ class _Tab {
 
 /// Estructura del dueño: barra superior compacta con el título de la pestaña y, abajo, una barra
 /// flotante oscura donde la pestaña activa se abre en una píldora rosa con su nombre.
-class OwnerShell extends StatefulWidget {
+class OwnerShell extends ConsumerStatefulWidget {
   const OwnerShell({super.key});
 
   @override
-  State<OwnerShell> createState() => _OwnerShellState();
+  ConsumerState<OwnerShell> createState() => _OwnerShellState();
 }
 
-class _OwnerShellState extends State<OwnerShell> {
+class _OwnerShellState extends ConsumerState<OwnerShell> {
   int _index = 0;
+
+  /// Cambia de pestaña sin pedir nada si los datos en caché son recientes; si ya están viejos,
+  /// se actualizan en segundo plano (la pantalla no se vacía).
+  void _go(int i) {
+    switch (i) {
+      case 1:
+        StaleRefresh.touch(ref, unitsProvider);
+      case 2:
+        StaleRefresh.touch(ref, driversProvider);
+      case 3:
+        StaleRefresh.touch(ref, settingsProvider);
+    }
+    setState(() => _index = i);
+  }
 
   static final _tabs = [
     _Tab('Hoy', AppIcons.chartOutlined, AppIcons.chart, (_) => const TodayTab()),
@@ -83,10 +100,7 @@ class _OwnerShellState extends State<OwnerShell> {
                     constraints: const BoxConstraints(maxWidth: Dimens.maxContentWidth),
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: AnimatedSwitcher(
-                        duration: fade,
-                        child: KeyedSubtree(key: ValueKey(_index), child: tab.builder(context)),
-                      ),
+                      child: KeyedSubtree(key: ValueKey(_index), child: tab.builder(context)),
                     ),
                   ),
                 ),
@@ -120,7 +134,7 @@ class _OwnerShellState extends State<OwnerShell> {
                             selected: i == _index,
                             width: i == _index ? selected : other,
                             duration: fade,
-                            onTap: () => setState(() => _index = i),
+                            onTap: () => _go(i),
                           ),
                       ],
                     );

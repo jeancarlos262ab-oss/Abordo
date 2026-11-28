@@ -5,8 +5,16 @@ import { randomBytes } from "node:crypto";
  * El cobro se "paga" solo pasados `payDelayMs`. Es stateless: la referencia lleva su fecha.
  */
 export class MockPeyClient {
-  constructor({ payDelayMs }) {
+  /** `holderName`: titular que "confirma" la verificación; null = el demo no conoce al titular (no se compara). */
+  constructor({ payDelayMs, holderName = null }) {
     this.payDelayMs = payDelayMs;
+    this.holderName = holderName;
+  }
+
+  /** Demo: acepta cualquier llave salvo las que empiezan con `pey_bad` (sirven para probar el rechazo). */
+  async verifyAccount({ credentials }) {
+    if (String(credentials.apiKey ?? "").startsWith("pey_bad")) return { valid: false, reason: "invalid_credentials" };
+    return { valid: true, holderName: this.holderName };
   }
 
   async createCharge({ amountCents, concept }) {

@@ -99,4 +99,53 @@ export const MIGRATIONS = [
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   `,
+
+  /* 4 · verificación automática del dueño: solo cobra quien pey valida (credenciales + CLABE + titular) */
+  `
+  ALTER TABLE owner_settings
+    ADD COLUMN cred_rev                INTEGER NOT NULL DEFAULT 0,   -- sube cada vez que cambian CLABE o llaves
+    ADD COLUMN verified_at             TIMESTAMPTZ,                  -- NULL = sin verificar (no puede cobrar)
+    ADD COLUMN verified_holder         TEXT,                         -- titular que confirmó pey
+    ADD COLUMN verification_reason     TEXT,                         -- por qué no pasó (NULL = aún no se revisa)
+    ADD COLUMN verification_checked_at TIMESTAMPTZ;
+
+  -- Una CLABE verificada pertenece a un solo dueño. Solo cuenta entre verificadas: así nadie puede
+  -- "apartar" la CLABE de otra persona escribiéndola primero (no podría verificarla sin sus llaves de pey).
+  CREATE UNIQUE INDEX uq_verified_clabe ON owner_settings (clabe) WHERE verified_at IS NOT NULL;
+  CREATE INDEX idx_settings_unverified ON owner_settings (owner_id) WHERE verified_at IS NULL;
+  `,
+
+  /* 5 · anti-suplantación de ruta: reportes de pasajeros que pagaron, suspensión automática y bloqueo de CLABE */
+  `
+  -- Un reporte solo lo puede hacer quien pagó en esa unidad: cada reporte cuelga de un cobro pagado (y solo uno por cobro).
+  CREATE TABLE unit_reports (
+    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    unit_id    INTEGER NOT NULL REFERENCES units(id),
+    charge_id  UUID NOT NULL CONSTRAINT uq_report_charge UNIQUE REFERENCES charges(id),
+    reporter   TEXT NOT NULL,        -- 'p:<pasajero>' si tenía cuenta; 'c:<cobro>' si pagó sin cuenta
+    reason     TEXT NOT NULL CHECK (reason IN ('not_this_route','wrong_owner','other')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX idx_reports_unit ON unit_reports (unit_id, created_at DESC);
+
+  -- Cada suspensión automática de una unidad (temporal). Sirve también de historial para escalar al dueño.
+  CREATE TABLE unit_flags (
+    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    unit_id    INTEGER NOT NULL REFERENCES units(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ends_at    TIMESTAMPTZ NOT NULL
+  );
+  CREATE INDEX idx_flags_unit ON unit_flags (unit_id, ends_at DESC);
+
+  ALTER TABLE owner_settings
+    ADD COLUMN suspended_at       TIMESTAMPTZ,    -- dueño suspendido por reportes repetidos: no se reactiva solo
+    ADD COLUMN suspended_reason   TEXT,
+    ADD COLUMN first_verified_at  TIMESTAMPTZ;    -- primera vez que pey lo verificó (para el periodo de prueba)
+
+  CREATE TABLE blocked_clabes (
+    clabe      TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  `,
 ];

@@ -48,7 +48,7 @@ class SettingsTab extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 24), // aire entre lo de arriba y la línea, para que no se vea pegado
         const OwnerDivider(),
         _LogoutRow(onTap: () => confirmLogout(context, ref)),
       ],
@@ -126,6 +126,9 @@ class _ReadyBanner extends StatelessWidget {
       );
     }
 
+    // Datos completos pero sin verificar: ya no falta capturar nada; falta que pey los valide (o corregir algo).
+    if (settings.missing.isEmpty) return _VerificationBanner(verification: settings.verification);
+
     final steps = [
       (label: 'Tu cuenta CLABE', done: settings.clabe.isNotEmpty),
       (label: 'Tus llaves de pey', done: settings.peyConfigured),
@@ -190,6 +193,52 @@ class _ReadyBanner extends StatelessWidget {
   }
 }
 
+/// Los datos de cobro están completos pero pey aún no los verifica: se está revisando, pey no respondió o hay
+/// algo que corregir. Mientras tanto no se pueden dar de alta unidades.
+class _VerificationBanner extends StatelessWidget {
+  const _VerificationBanner({required this.verification});
+  final OwnerVerification verification;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final rejected = verification.rejected;
+    final suspended = verification.suspended;
+    final title = suspended ? 'Cuenta suspendida' : (rejected ? 'Revisa tus datos de cobro' : 'Verificando tu cuenta');
+    final detail = verification.message ?? 'Estamos verificando tus datos con pey. Esto es automático.';
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: context.panelColor, borderRadius: BorderRadius.circular(Dimens.rXl)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.rose),
+            child: const Icon(AppIcons.flag, size: 22, color: AppColors.ink),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: text.titleLarge?.copyWith(color: Colors.white)),
+                const SizedBox(height: 4),
+                Text(detail, style: text.bodyMedium?.copyWith(color: Colors.white.withOpacity(.65))),
+                if (rejected) ...[
+                  const SizedBox(height: 6),
+                  Text('Corrige tus datos abajo y guarda.', style: text.bodyMedium?.copyWith(color: AppColors.rose, fontWeight: FontWeight.w600)),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SettingsForm extends ConsumerStatefulWidget {
   const _SettingsForm({super.key, required this.settings});
   final OwnerSettings settings;
@@ -244,8 +293,9 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> with SubmitMixin<_
               title: 'Mis datos de cobro',
               subtitle: 'Dónde caen los pasajes.',
               children: [
-                LabeledField(label: 'Nombre de tu negocio', icon: AppIcons.storefront, controller: _business),
+                LabeledField(compact: true, label: 'Nombre de tu negocio', icon: AppIcons.storefront, controller: _business),
                 LabeledField(
+                  compact: true,
                   label: 'Tu cuenta CLABE',
                   helper: 'Aquí caen los pasajes. Son 18 números.',
                   icon: AppIcons.bank,
@@ -256,14 +306,14 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> with SubmitMixin<_
                 ),
               ],
             ),
-            const OwnerDivider(),
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
             _FormSection(
               icon: AppIcons.key,
               title: 'Conexión con pey',
               subtitle: 'Las llaves se guardan cifradas.',
               children: [
                 LabeledField(
+                  compact: true,
                   label: 'Llave de pey',
                   helper: hint,
                   icon: AppIcons.key,
@@ -272,6 +322,7 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> with SubmitMixin<_
                   validator: Validators.optional(Validators.minLength(8, 'La llave')),
                 ),
                 LabeledField(
+                  compact: true,
                   label: 'Llave secreta de pey',
                   helper: 'Se guarda cifrada y nunca se muestra.',
                   icon: AppIcons.lock,
@@ -282,7 +333,7 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> with SubmitMixin<_
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 14),
             InkButton(label: 'Guardar cambios', icon: AppIcons.check, loading: busy, onPressed: _save),
           ],
         ),
@@ -291,7 +342,8 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> with SubmitMixin<_
   }
 }
 
-/// Sección abierta: icono en círculo suave, título y frase corta, y los campos debajo.
+/// Sección en contenedor de contorno delgado y sin fondo (igual que "Vincula tu cuenta" del pasajero):
+/// círculo rosa con el icono, título y una frase corta, y los campos compactos debajo.
 class _FormSection extends StatelessWidget {
   const _FormSection({required this.icon, required this.title, required this.subtitle, required this.children});
   final IconData icon;
@@ -302,32 +354,39 @@ class _FormSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: context.inkAt(.08)),
-              child: ExcludeSemantics(child: Icon(icon, size: 20, color: context.inkColor)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(header: true, child: Text(title, style: text.titleLarge)),
-                  Text(subtitle, style: text.bodySmall?.copyWith(color: context.palette.muted)),
-                ],
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(Dimens.rXl),
+        border: Border.all(color: context.inkAt(.32), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.rose),
+                child: ExcludeSemantics(child: Icon(icon, size: 20, color: AppColors.ink)),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        ...children,
-      ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(header: true, child: Text(title, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
+                    Text(subtitle, style: text.bodySmall?.copyWith(color: context.palette.muted)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ...children,
+        ],
+      ),
     );
   }
 }
@@ -344,7 +403,7 @@ class _LogoutRow extends StatelessWidget {
       label: 'Cerrar sesión',
       excludeSemantics: true,
       child: Material(
-        color: AppColors.pinkDeep,
+        color: Colors.transparent, // sin fondo
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

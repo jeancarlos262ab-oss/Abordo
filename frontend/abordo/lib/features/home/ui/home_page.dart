@@ -119,13 +119,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     centered(FadeSlideIn(child: _PayCard(onOpen: () => _open(context, const UnitEntryPage())))),
-                    // El botón circular queda centrado verticalmente en el espacio entre el contenedor
-                    // de los pasos y los botones de abajo (los dos Spacer reparten el sobrante igual).
-                    const Spacer(),
+                    // El botón circular va arriba, pegado al contenedor de los pasos; el espacio que
+                    // sobra queda debajo, antes de "Ver rutas" y "Mi cuenta".
                     const SizedBox(height: 16),
                     FadeSlideIn(child: Center(child: _PayButton(onOpen: () => _open(context, const UnitEntryPage())))),
-                    const SizedBox(height: 16),
                     const Spacer(),
+                    const SizedBox(height: 16),
                     // Las rutas se ven en el mapa completo, que se abre desde este botón.
                     centered(
                       SizedBox(
@@ -220,8 +219,6 @@ class _PayButton extends StatefulWidget {
 }
 
 class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMixin {
-  static const _size = 160.0;
-
   /// Un ciclo dura 5 s; el destello ocupa solo el primer tramo y el resto queda quieto.
   late final AnimationController _shine = AnimationController(vsync: this, duration: const Duration(seconds: 5));
 
@@ -241,13 +238,15 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final still = reduceMotion(context);
+    // Grande: casi dos tercios del ancho de la pantalla (entre 210 y 270 px).
+    final size = (MediaQuery.sizeOf(context).width * .64).clamp(210.0, 270.0).toDouble();
     return Semantics(
       button: true,
       label: 'Pagar mi pasaje',
       excludeSemantics: true,
       child: SizedBox(
-        width: _size,
-        height: _size,
+        width: size,
+        height: size,
         child: Stack(
           children: [
             Positioned.fill(
@@ -266,9 +265,9 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(AppIcons.scan, size: 44),
-                    const SizedBox(height: 8),
-                    Text('Pagar mi\npasaje', textAlign: TextAlign.center, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
+                    Icon(AppIcons.scan, size: size * .3),
+                    SizedBox(height: size * .04),
+                    Text('Pagar mi\npasaje', textAlign: TextAlign.center, style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
                   ],
                 ),
               ),
@@ -283,7 +282,7 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
                         // 0 → 1 durante el primer 18 % del ciclo (~0.9 s); después no se ve.
                         final p = Curves.easeInOut.transform((_shine.value / .18).clamp(0.0, 1.0));
                         if (_shine.value > .18) return const SizedBox.shrink();
-                        final dx = -_size * .7 + p * _size * 1.9;
+                        final dx = -size * .7 + p * size * 1.9;
                         return Transform.translate(
                           offset: Offset(dx, 0),
                           child: Transform.rotate(
@@ -293,10 +292,10 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
                               minWidth: 0,
                               minHeight: 0,
                               maxWidth: 46,
-                              maxHeight: _size * 2,
+                              maxHeight: size * 2,
                               child: Container(
                                 width: 46,
-                                height: _size * 2,
+                                height: size * 2,
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: [Colors.white.withOpacity(0), Colors.white.withOpacity(.65), Colors.white.withOpacity(0)],

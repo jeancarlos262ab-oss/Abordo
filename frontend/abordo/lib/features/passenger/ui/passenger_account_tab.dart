@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/widgets/bank_logo.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/labeled_field.dart';
 import '../../../core/widgets/submit_mixin.dart';
@@ -37,14 +38,14 @@ class PassengerAccountTab extends ConsumerWidget {
             profile: ref.watch(passengerProfileProvider).valueOrNull,
             history: ref.watch(paymentsProvider).valueOrNull,
           ),
-          const SizedBox(height: 26),
+          const SizedBox(height: 16),
         ],
         OwnerAsync<PassengerProfile>(
           value: ref.watch(passengerProfileProvider),
           onRetry: () => ref.invalidate(passengerProfileProvider),
           data: (profile) => _AccountSection(profile: profile, key: ValueKey('${profile.account?.phone}${profile.account?.bank}')),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 24), // aire entre lo de arriba y la línea, para que no se vea pegado
         const OwnerDivider(),
         _LogoutRow(onTap: () => confirmLogout(context, ref)),
       ],
@@ -139,67 +140,74 @@ class _AccountSectionState extends ConsumerState<_AccountSection> with SubmitMix
     final muted = context.palette.muted;
     final account = widget.profile.account;
 
-    Widget header(String title, String subtitle) => Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: context.inkAt(.08)),
-              child: ExcludeSemantics(child: Icon(AppIcons.bank, size: 20, color: context.inkColor)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(header: true, child: Text(title, style: text.titleLarge)),
-                  Text(subtitle, style: text.bodySmall?.copyWith(color: muted)),
-                ],
-              ),
-            ),
-          ],
+    /// Círculo con el banco: rosa con icono en el formulario; blanco con el logo del banco ya vinculado.
+    Widget bankBadge({double size = 40, String? bank}) => Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: bank == null ? AppColors.rose : Colors.white, border: bank == null ? null : Border.all(color: context.inkAt(.2), width: 1)),
+          child: ExcludeSemantics(child: bank == null ? Icon(AppIcons.bank, size: size * .5, color: AppColors.ink) : BankLogo(bank: bank, size: size * .62)),
+        );
+
+    /// Botón redondo chico, negro, para acciones rápidas (cambiar, quitar).
+    Widget roundAction(IconData icon, String tip, VoidCallback onTap) => Semantics(
+          button: true,
+          label: tip,
+          excludeSemantics: true,
+          child: Material(
+            color: AppColors.ink,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(onTap: onTap, child: SizedBox(width: 42, height: 42, child: Icon(icon, size: 20, color: Colors.white))),
+          ),
+        );
+
+    Widget outlined(Widget child) => Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Dimens.rXl),
+            border: Border.all(color: context.inkAt(.32), width: 1),
+          ),
+          child: child,
         );
 
     if (account != null && !_editing) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            container: true,
-            label: 'Cuenta vinculada. ${account.bank}, celular terminado en ${account.phone.length >= 4 ? account.phone.substring(account.phone.length - 4) : ''}, a nombre de ${account.holder}.',
-            child: ExcludeSemantics(
-              child: Row(
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.success),
-                    child: const Icon(AppIcons.check, size: 24, color: Colors.white),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Cuenta vinculada', style: text.titleLarge),
-                        Text('${account.bank} · ${account.phoneHint}', style: text.bodyMedium?.copyWith(color: muted)),
-                        if (account.holder.isNotEmpty) Text(account.holder, style: text.bodySmall?.copyWith(color: muted)),
-                      ],
-                    ),
-                  ),
-                ],
+      final last4 = account.phone.length >= 4 ? account.phone.substring(account.phone.length - 4) : '';
+      return outlined(
+        Row(
+          children: [
+            Semantics(
+              container: true,
+              label: 'Cuenta vinculada. ${account.bank}, celular terminado en $last4, a nombre de ${account.holder}.',
+              child: ExcludeSemantics(
+                child: Row(children: [bankBadge(size: 44, bank: account.bank)]),
               ),
             ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              PillButton(label: 'Cambiar', icon: AppIcons.pencil, filled: true, onPressed: () => setState(() => _editing = true)),
-              const SizedBox(width: 10),
-              PillButton(label: 'Quitar', icon: AppIcons.trash, onPressed: _unlink),
-            ],
-          ),
-        ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(child: Text('Cuenta vinculada', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        const SizedBox(width: 6),
+                        const Icon(AppIcons.checkCircle, size: 18, color: AppColors.success),
+                      ],
+                    ),
+                    Text('${account.bank} · ${account.phoneHint}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    if (account.holder.isNotEmpty) Text(account.holder, style: text.bodySmall?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            roundAction(AppIcons.pencil, 'Cambiar cuenta', () => setState(() => _editing = true)),
+            const SizedBox(width: 8),
+            roundAction(AppIcons.trash, 'Quitar cuenta', _unlink),
+          ],
+        ),
       );
     }
 
@@ -207,42 +215,60 @@ class _AccountSectionState extends ConsumerState<_AccountSection> with SubmitMix
       data: Theme.of(context).copyWith(inputDecorationTheme: ownerInputTheme(context)),
       child: Form(
         key: formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header('Vincula tu cuenta', 'El celular que tienes registrado en tu banco para CoDi.'),
-            const SizedBox(height: 18),
-            LabeledField(label: 'Nombre del titular', icon: AppIcons.user, controller: _holder, validator: Validators.minLength(2, 'El nombre')),
-            LabeledField(
-              label: 'Tu celular',
-              helper: 'El de tu app del banco. Son 10 números.',
-              icon: AppIcons.phone,
-              controller: _phone,
-              digitsOnly: true,
-              maxLength: 10,
-              textInputAction: TextInputAction.done,
-              validator: Validators.digits(10, 10, 'El celular'),
-            ),
-            Text('Tu banco', style: text.titleMedium),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [for (final b in _banks) _BankChip(label: b, selected: _bank == b, onTap: () => setState(() => _bank = b))],
-            ),
-            const SizedBox(height: 24),
-            InkButton(label: 'Vincular cuenta', icon: AppIcons.check, loading: busy, onPressed: _save),
-            if (account != null) ...[
-              const SizedBox(height: 10),
-              Center(child: PillButton(label: 'Cancelar', onPressed: () => setState(() => _editing = false))),
+        child: outlined(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  bankBadge(),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(header: true, child: Text('Vincula tu cuenta', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
+                        Text('El celular de tu banco para CoDi.', style: text.bodySmall?.copyWith(color: muted)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              LabeledField(compact: true, label: 'Nombre del titular', icon: AppIcons.user, controller: _holder, validator: Validators.minLength(2, 'El nombre')),
+              LabeledField(
+                compact: true,
+                label: 'Tu celular',
+                helper: 'El de tu app del banco. Son 10 números.',
+                icon: AppIcons.phone,
+                controller: _phone,
+                digitsOnly: true,
+                maxLength: 10,
+                textInputAction: TextInputAction.done,
+                validator: Validators.digits(10, 10, 'El celular'),
+              ),
+              Text('Tu banco', style: text.titleSmall),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [for (final b in _banks) _BankChip(label: b, selected: _bank == b, onTap: () => setState(() => _bank = b))],
+              ),
+              const SizedBox(height: 16),
+              InkButton(label: 'Vincular cuenta', icon: AppIcons.check, loading: busy, onPressed: _save),
+              if (account != null) ...[
+                const SizedBox(height: 10),
+                InkOutlineButton(label: 'Cancelar', onPressed: () => setState(() => _editing = false)),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
+/// Banco como píldora: de contorno, y rosa sólido cuando está elegido.
 class _BankChip extends StatelessWidget {
   const _BankChip({required this.label, required this.selected, required this.onTap});
   final String label;
@@ -257,19 +283,24 @@ class _BankChip extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: selected ? context.buttonBg : context.buttonBg.withOpacity(.55),
-        shape: const StadiumBorder(),
+        color: selected ? AppColors.rose : Colors.transparent,
+        shape: StadiumBorder(side: selected ? BorderSide.none : BorderSide(color: context.inkAt(.32), width: 1)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
+            constraints: const BoxConstraints(minHeight: 38),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(10, 0, 14, 0),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: context.buttonFg)),
+                  BankLogo(bank: label, size: 22),
+                  const SizedBox(width: 8),
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(color: selected ? AppColors.ink : context.inkColor, fontWeight: selected ? FontWeight.w800 : FontWeight.w600),
+                  ),
                 ],
               ),
             ),
@@ -291,7 +322,7 @@ class _LogoutRow extends StatelessWidget {
       label: 'Cerrar sesión',
       excludeSemantics: true,
       child: Material(
-        color: AppColors.pinkDeep,
+        color: Colors.transparent, // sin fondo
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/network/network_activity.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/scroll_edges.dart';
 import 'core/widgets/state_views.dart';
 import 'features/auth/domain/session.dart';
 import 'features/auth/state/session_controller.dart';
@@ -19,6 +21,8 @@ class AbordoApp extends StatelessWidget {
     return MaterialApp(
       title: 'ABORDO',
       debugShowCheckedModeBanner: false,
+      // Scroll sin rebote y con degradado en los bordes, en toda la app.
+      scrollBehavior: const AppScrollBehavior(),
       theme: AppTheme.light,
       // La app es rosa y blanco: siempre usa el tema claro.
       themeMode: ThemeMode.light,
@@ -30,6 +34,7 @@ class AbordoApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       // El tamaño de letra es exactamente el del sistema (sin forzar mínimo ni máximo).
+      builder: (context, child) => Stack(children: [child ?? const SizedBox.shrink(), const NetworkIndicator()]),
       home: const AuthGate(),
     );
   }

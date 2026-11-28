@@ -1,21 +1,49 @@
+/// Resultado de la verificación automática con pey. Hasta que sea `verified` el dueño no puede dar de alta
+/// unidades ni cobrar.
+class OwnerVerification {
+  const OwnerVerification({required this.status, this.message});
+
+  factory OwnerVerification.fromJson(Map<String, dynamic>? j) =>
+      OwnerVerification(status: (j?['status'] as String?) ?? 'incomplete', message: j?['message'] as String?);
+
+  /// `incomplete` (faltan datos), `pending` (verificando o pey no respondió), `rejected` (hay algo que corregir) o `verified`.
+  final String status;
+
+  /// Qué le pasa a la cuenta y qué hacer, en palabras sencillas (viene del servidor).
+  final String? message;
+
+  bool get verified => status == 'verified';
+  bool get rejected => status == 'rejected';
+  bool get suspended => status == 'suspended';
+}
+
 class OwnerSettings {
-  const OwnerSettings({required this.businessName, required this.clabe, required this.peyConfigured, required this.peyKeyHint});
+  const OwnerSettings({
+    required this.businessName,
+    required this.clabe,
+    required this.peyConfigured,
+    required this.peyKeyHint,
+    required this.verification,
+  });
 
   factory OwnerSettings.fromJson(Map<String, dynamic> j) => OwnerSettings(
         businessName: j['businessName'] as String,
         clabe: j['clabe'] as String,
         peyConfigured: j['peyConfigured'] as bool,
         peyKeyHint: j['peyKeyHint'] as String,
+        verification: OwnerVerification.fromJson(j['verification'] as Map<String, dynamic>?),
       );
 
   final String businessName;
   final String clabe;
   final bool peyConfigured;
   final String peyKeyHint;
+  final OwnerVerification verification;
 
   /// Pasos pendientes para poder cobrar, en palabras sencillas.
   List<String> get missing => [if (clabe.isEmpty) 'Tu cuenta CLABE', if (!peyConfigured) 'Tus llaves de pey'];
-  bool get ready => missing.isEmpty;
+  /// Puede cobrar solo cuando pey verificó sus datos (no basta con haberlos escrito).
+  bool get ready => missing.isEmpty && verification.verified;
 }
 
 class OwnerUnit {

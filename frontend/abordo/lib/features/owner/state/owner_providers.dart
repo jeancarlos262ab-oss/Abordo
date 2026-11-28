@@ -9,9 +9,20 @@ import '../domain/owner_models.dart';
 
 final ownerRepositoryProvider = Provider<OwnerRepository>((ref) => OwnerRepository(ref.watch(apiClientProvider)));
 
-final settingsProvider = FutureProvider.autoDispose<OwnerSettings>((ref) => ref.watch(ownerRepositoryProvider).settings());
-final unitsProvider = FutureProvider.autoDispose<List<OwnerUnit>>((ref) => ref.watch(ownerRepositoryProvider).units());
-final driversProvider = FutureProvider.autoDispose<List<DriverItem>>((ref) => ref.watch(ownerRepositoryProvider).drivers());
+// Datos en caché (sin autoDispose): al cambiar de pantalla se muestran al instante y no se vuelve a pedir
+// nada hasta que pasen unos segundos (ver StaleRefresh); entonces se actualizan en segundo plano.
+final settingsProvider = FutureProvider<OwnerSettings>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(ownerRepositoryProvider).settings();
+});
+final unitsProvider = FutureProvider<List<OwnerUnit>>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(ownerRepositoryProvider).units();
+});
+final driversProvider = FutureProvider<List<DriverItem>>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(ownerRepositoryProvider).drivers();
+});
 
 /// Día que se está viendo en "Hoy" (clave AAAA-MM-DD en hora de México).
 final selectedDayProvider = StateProvider.autoDispose<String>((_) => AppDates.todayKey());
@@ -23,4 +34,7 @@ final summaryProvider = StreamProvider.autoDispose<DaySummary>((ref) {
   return poll(AppConfig.ownerPanelPoll, () => repo.summary(day), until: (_) => day != AppDates.todayKey());
 });
 
-final historyProvider = FutureProvider.autoDispose.family<History, String>((ref, day) => ref.watch(ownerRepositoryProvider).history(day));
+final historyProvider = FutureProvider.family<History, String>((ref, day) {
+  ref.watch(userIdProvider);
+  return ref.watch(ownerRepositoryProvider).history(day);
+});

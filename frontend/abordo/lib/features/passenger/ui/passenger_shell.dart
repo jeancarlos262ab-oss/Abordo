@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/motion.dart';
+import '../../../core/utils/stale_refresh.dart';
 import '../../../core/widgets/route_map.dart';
 import '../../../core/widgets/state_views.dart';
 import '../../auth/state/session_controller.dart';
@@ -32,19 +33,25 @@ const _tabs = [
 
 /// Estructura del pasajero con sesión: igual que la del dueño (título arriba y barra flotante
 /// oscura abajo con la pestaña activa en una píldora rosa). Pagar, Historial y Cuenta.
-class PassengerShell extends StatefulWidget {
+class PassengerShell extends ConsumerStatefulWidget {
   const PassengerShell({super.key});
 
   @override
-  State<PassengerShell> createState() => _PassengerShellState();
+  ConsumerState<PassengerShell> createState() => _PassengerShellState();
 }
 
-class _PassengerShellState extends State<PassengerShell> {
+class _PassengerShellState extends ConsumerState<PassengerShell> {
   int _index = 0;
 
+  void _go(int i) {
+    if (i == 1) StaleRefresh.touch(ref, paymentsProvider);
+    if (i == 2) StaleRefresh.touch(ref, passengerProfileProvider);
+    setState(() => _index = i);
+  }
+
   Widget _body() => switch (_index) {
-        0 => _PayTab(onAccount: () => setState(() => _index = 2)),
-        1 => _HistoryTab(onPay: () => setState(() => _index = 0)),
+        0 => _PayTab(onAccount: () => _go(2)),
+        1 => _HistoryTab(onPay: () => _go(0)),
         _ => const PassengerAccountTab(),
       };
 
@@ -98,7 +105,7 @@ class _PassengerShellState extends State<PassengerShell> {
                     constraints: const BoxConstraints(maxWidth: Dimens.maxContentWidth),
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: AnimatedSwitcher(duration: fade, child: KeyedSubtree(key: ValueKey(_index), child: _body())),
+                      child: KeyedSubtree(key: ValueKey(_index), child: _body()),
                     ),
                   ),
                 ),
@@ -131,7 +138,7 @@ class _PassengerShellState extends State<PassengerShell> {
                             selected: i == _index,
                             width: i == _index ? selected : other,
                             duration: fade,
-                            onTap: () => setState(() => _index = i),
+                            onTap: () => _go(i),
                           ),
                       ],
                     );
@@ -284,12 +291,10 @@ class _PayTab extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 18),
-        Center(
-          child: PillButton(
-            label: 'Ver rutas que usan CoDi',
-            icon: AppIcons.mapPin,
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RouteMapPage(title: 'Rutas con CoDi'))),
-          ),
+        InkOutlineButton(
+          label: 'Ver rutas que usan CoDi',
+          icon: AppIcons.mapPin,
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RouteMapPage(title: 'Rutas con CoDi'))),
         ),
       ],
     );

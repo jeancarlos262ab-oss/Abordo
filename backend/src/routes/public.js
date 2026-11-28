@@ -7,14 +7,18 @@ import { phoneMx, validate, wrap } from "../lib/http.js";
 const code = z.object({ code: z.string().regex(/^\d{4,8}$/, "Código de la unidad inválido") });
 
 /** Endpoints del pasajero: no requieren cuenta. */
-export function publicRoutes({ units, ownerService, chargeService, optionalAuth }) {
+export function publicRoutes({ units, ownerService, chargeService, trustService, optionalAuth }) {
   const r = Router();
   const limiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
 
   r.get("/units/:code", validate({ params: code }), wrap(async (req, res) => {
     const u = await units.findByCode(req.valid.params.code);
     if (!u?.active) throw notFound("No encontramos esa unidad. Revisa el número.");
-    res.json({ code: u.code, label: u.label, route: u.route, fareCents: u.fareCents, acceptsPayments: await ownerService.canCharge(u.ownerId) });
+    const payee = await ownerService.payee(u.ownerId);
+    const acceptsPayments = payee.canCharge && !u.suspended;
+    // `payeeName`: el titular que confirmó pey (NO el nombre que el dueño escribió). Con él el pasajero puede notar a tiempo
+    // que la unidad cobra a nombre de alguien que no es de la ruta.
+    res.json({ code: u.code, label: u.label, route: u.route, fareCents: u.fareCents, acceptsPayments, payeeName: acceptsPayments ? payee.holder : null });
   }));
 
   r.post(
@@ -26,6 +30,17 @@ export function publicRoutes({ units, ownerService, chargeService, optionalAuth 
       // Con sesión de pasajero el cobro queda en su historial; cualquier otro rol (o nadie) paga como anónimo.
       const passengerId = req.user?.role === "passenger" ? req.user.id : undefined;
       res.status(201).json(await chargeService.create(req.valid.params.code, { ...req.valid.body, passengerId }));
+    }),
+  );
+
+  // Solo quien ya pagó en la unidad puede reportarla (el id del cobro es su comprobante). Ver trustService.
+  r.post(
+    "/charges/:id/report",
+    limiter,
+    validate({ params: z.object({ id: z.string().uuid() }), body: z.object({ reason: z.enum(["not_this_route", "wrong_owner", "other"]) }) }),
+    wrap(async (req, res) => {
+      await trustService.report(req.valid.params.id, req.valid.body);
+      res.status(204).end();
     }),
   );
 

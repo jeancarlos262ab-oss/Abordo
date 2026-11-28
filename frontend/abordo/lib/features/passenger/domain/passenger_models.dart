@@ -1,7 +1,7 @@
 import '../../../core/utils/route_path.dart';
 
 class UnitInfo {
-  const UnitInfo({required this.code, required this.label, required this.route, required this.fareCents, required this.acceptsPayments});
+  const UnitInfo({required this.code, required this.label, required this.route, required this.fareCents, required this.acceptsPayments, this.payeeName});
 
   factory UnitInfo.fromJson(Map<String, dynamic> j) => UnitInfo(
         code: j['code'] as String,
@@ -9,6 +9,7 @@ class UnitInfo {
         route: j['route'] as String,
         fareCents: j['fareCents'] as int,
         acceptsPayments: j['acceptsPayments'] as bool,
+        payeeName: j['payeeName'] as String?,
       );
 
   final String code;
@@ -16,6 +17,9 @@ class UnitInfo {
   final String route;
   final int fareCents;
   final bool acceptsPayments;
+
+  /// Titular que confirmó pey: a nombre de quién se cobra. Sirve para que el pasajero note una unidad que no es de la ruta.
+  final String? payeeName;
 }
 
 enum ChargeStatus {

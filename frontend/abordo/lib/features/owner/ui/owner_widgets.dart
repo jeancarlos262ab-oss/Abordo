@@ -206,7 +206,54 @@ class InkButton extends StatelessWidget {
   }
 }
 
-/// Botón compacto en forma de píldora: relleno de tinta o solo contorno.
+/// Pareja secundaria de [InkButton]: mismo alto y ancho completo, pero sin fondo y con contorno
+/// negro (p. ej. "Cancelar" debajo de "Vincular cuenta").
+class InkOutlineButton extends StatelessWidget {
+  const InkOutlineButton({super.key, required this.label, required this.onPressed, this.icon});
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = context.inkColor;
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: label,
+      excludeSemantics: true,
+      child: SizedBox(
+        height: 54,
+        width: double.infinity,
+        child: Material(
+          color: Colors.transparent,
+          shape: StadiumBorder(side: BorderSide(color: fg, width: 1.2)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed == null
+                ? null
+                : () {
+                    HapticFeedback.selectionClick();
+                    onPressed!();
+                  },
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[Icon(icon, size: 20, color: fg), const SizedBox(width: 8)],
+                  Flexible(child: Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: fg), overflow: TextOverflow.ellipsis)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Botón compacto en forma de píldora: negro sólido si [filled]; si no, sin fondo y con contorno
+/// negro (así dos botones juntos nunca son los dos negros).
 class PillButton extends StatelessWidget {
   const PillButton({super.key, required this.label, required this.onPressed, this.icon, this.filled = false});
   final String label;
@@ -216,14 +263,14 @@ class PillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = context.buttonFg;
+    final fg = filled ? context.buttonFg : context.inkColor;
     return Semantics(
       button: true,
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: context.buttonBg,
-        shape: const StadiumBorder(),
+        color: filled ? context.buttonBg : Colors.transparent,
+        shape: StadiumBorder(side: filled ? BorderSide.none : BorderSide(color: context.inkColor, width: 1.2)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onPressed == null

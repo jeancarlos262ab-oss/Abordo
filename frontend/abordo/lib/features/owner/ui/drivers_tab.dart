@@ -111,12 +111,12 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.only(left: 70),
-              child: Wrap(
-                spacing: 10,
-                runSpacing: 8,
+              // Dos botones de contorno que se reparten todo el ancho.
+              child: Row(
                 children: [
-                  PillButton(label: 'Editar', icon: AppIcons.pencil, onPressed: () => _openForm(context, driver: d)),
-                  PillButton(label: 'Nuevo PIN', icon: AppIcons.hash, onPressed: () => _openForm(context, driver: d)),
+                  Expanded(child: PillButton(label: 'Editar', icon: AppIcons.pencil, onPressed: () => _openForm(context, driver: d))),
+                  const SizedBox(width: 10),
+                  Expanded(child: PillButton(label: 'Nuevo PIN', icon: AppIcons.hash, onPressed: () => _openForm(context, driver: d))),
                 ],
               ),
             ),

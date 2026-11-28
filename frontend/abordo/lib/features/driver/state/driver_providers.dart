@@ -13,7 +13,10 @@ import '../domain/driver_models.dart';
 
 final driverRepositoryProvider = Provider<DriverRepository>((ref) => DriverRepository(ref.watch(apiClientProvider)));
 
-final driverUnitsProvider = FutureProvider.autoDispose<List<ShiftUnit>>((ref) => ref.watch(driverRepositoryProvider).units());
+final driverUnitsProvider = FutureProvider<List<ShiftUnit>>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(driverRepositoryProvider).units();
+});
 
 final shiftProvider = AsyncNotifierProvider.autoDispose<ShiftController, ShiftState>(ShiftController.new);
 

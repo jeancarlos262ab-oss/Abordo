@@ -270,6 +270,26 @@ class _PaidState extends State<_Paid> {
   /// Momento en que se vio el pago confirmado (se fija una sola vez).
   final _paidAt = DateTime.now().toUtc().toIso8601String();
 
+  /// "Esta unidad no es de esta ruta": solo es posible porque ya pagó en ella. Varios reportes suspenden la unidad.
+  Future<void> _report(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = ref.read(passengerRepositoryProvider);
+    final ok = await confirm(
+      context,
+      title: '¿Esta unidad no es de esta ruta?',
+      message: 'Avisaremos para que la revisen. Solo puedes reportar una unidad en la que ya pagaste.',
+      confirmLabel: 'Sí, reportar',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      await repo.reportCharge(charge.id);
+      showMessageOn(messenger, 'Gracias, recibimos tu reporte.');
+    } on ApiException catch (e) {
+      showMessageOn(messenger, e.message, error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -323,6 +343,13 @@ class _PaidState extends State<_Paid> {
           ),
           const SizedBox(height: 16),
           _RouteCard(charge: charge),
+          const SizedBox(height: 8),
+          Consumer(
+            builder: (context, ref, _) => TextButton(
+              onPressed: () => _report(context, ref),
+              child: Text('Reportar: esta unidad no es de esta ruta', style: text.bodyMedium?.copyWith(color: p.muted)),
+            ),
+          ),
         ],
       ),
     );

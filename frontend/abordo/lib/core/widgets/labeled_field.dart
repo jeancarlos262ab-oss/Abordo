@@ -22,7 +22,11 @@ class LabeledField extends StatefulWidget {
     this.textInputAction = TextInputAction.next,
     this.onSubmitted,
     this.autofillHints,
+    this.compact = false,
   });
+
+  /// Versión apretada: menos espacio entre campos y entre la etiqueta y el campo.
+  final bool compact;
 
   final String label;
   final TextEditingController controller;
@@ -51,16 +55,16 @@ class _LabeledFieldState extends State<LabeledField> {
     final text = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: EdgeInsets.only(bottom: widget.compact ? 12 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.label, style: text.titleMedium),
+          Text(widget.label, style: widget.compact ? text.titleSmall : text.titleMedium),
           if (widget.helper != null) ...[
             const SizedBox(height: 2),
             Text(widget.helper!, style: text.bodySmall?.copyWith(color: muted)),
           ],
-          const SizedBox(height: 10),
+          SizedBox(height: widget.compact ? 6 : 10),
           TextFormField(
             controller: widget.controller,
             validator: widget.validator,

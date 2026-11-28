@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../network/api_exception.dart';
+import '../network/network_activity.dart';
 
 /// Consulta `fetch` cada `every` y emite cada resultado. Termina cuando `until` lo indica.
 ///
@@ -16,7 +17,7 @@ Stream<T> poll<T>(
   var failures = 0;
   while (true) {
     try {
-      final value = await fetch();
+      final value = await NetworkActivity.silent(fetch);
       failures = 0;
       yield value;
       if (until != null && until(value)) return;

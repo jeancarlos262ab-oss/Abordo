@@ -22,24 +22,45 @@ export class HttpPeyClient {
     this.fetch = fetchImpl;
   }
 
-  async #request(method, path, credentials, body) {
-    let res;
+  #headers = (credentials) => ({
+    "content-type": "application/json",
+    authorization: `Bearer ${credentials.apiKey}`,
+    ...(credentials.apiSecret ? { "x-api-secret": credentials.apiSecret } : {}),
+  });
+
+  async #send(method, path, credentials, body) {
     try {
-      res = await this.fetch(`${this.baseUrl}${path}`, {
+      return await this.fetch(`${this.baseUrl}${path}`, {
         method,
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${credentials.apiKey}`,
-          ...(credentials.apiSecret ? { "x-api-secret": credentials.apiSecret } : {}),
-        },
+        headers: this.#headers(credentials),
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
       throw new AppError(502, "pey_unreachable", "No pudimos comunicarnos con CoDi. Intenta de nuevo en un momento.");
     }
+  }
+
+  async #request(method, path, credentials, body) {
+    const res = await this.#send(method, path, credentials, body);
     if (!res.ok) throw new AppError(502, "pey_error", "CoDi no pudo generar el cobro. Intenta de nuevo.");
     return res.json();
+  }
+
+  /**
+   * Pregunta a pey si las llaves son válidas y si la CLABE es una cuenta destino suya, y quién es el titular.
+   * ⚠️ Igual que el resto de este archivo, la ruta y los campos (`/v1/cuentas/validar`, `valida`, `titular`) son un
+   * contrato SUPUESTO: ajústalo a la documentación real de pey. Devuelve `{ valid, reason?, holderName }`;
+   * si pey no responde LANZA (el servicio lo trata como "reintentar luego", no como rechazo).
+   */
+  async verifyAccount({ credentials, clabe }) {
+    const res = await this.#send("POST", "/v1/cuentas/validar", credentials, { cuentaDestino: clabe });
+    if (res.status === 401 || res.status === 403) return { valid: false, reason: "invalid_credentials" };
+    if (res.status === 404 || res.status === 422) return { valid: false, reason: "invalid_clabe" };
+    if (!res.ok) throw new AppError(502, "pey_error", "CoDi no pudo validar la cuenta. Intenta de nuevo.");
+    const r = await res.json();
+    if (r.valida === false) return { valid: false, reason: "invalid_clabe" };
+    return { valid: true, holderName: r.titular ? String(r.titular) : null };
   }
 
   async createCharge({ credentials, clabe, amountCents, concept, reference, payerPhone, expiresAt }) {

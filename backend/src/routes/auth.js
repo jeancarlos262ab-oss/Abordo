@@ -13,7 +13,10 @@ export function authRoutes({ authService, authenticate }) {
 
   r.post("/login", limiter, validate({ body: loginBody }), wrap(async (req, res) => res.json(await authService.login(req.valid.body))));
   const registration = validate({ body: credentials.extend({ name: z.string().trim().min(2).max(80), secret: z.string().min(8).max(100) }) });
-  r.post("/register-owner", limiter, registration, wrap(async (req, res) => res.status(201).json(await authService.registerOwner(req.valid.body))));
+  // Crear cuentas de dueño en masa no debe ser barato: tope por IP más estricto que el del login. La cuenta nace
+  // inerte (no cobra hasta que pey la verifique), así que esto solo frena el abuso de volumen.
+  const ownerSignupLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
+  r.post("/register-owner", ownerSignupLimiter, registration, wrap(async (req, res) => res.status(201).json(await authService.registerOwner(req.valid.body))));
   r.post("/register-passenger", limiter, registration, wrap(async (req, res) => res.status(201).json(await authService.registerPassenger(req.valid.body))));
   // Foto de perfil (cualquier rol, la suya). Llega como data URI en JSON; el límite del cuerpo se sube
   // solo para esta ruta (el resto de la API conserva 50 kb).

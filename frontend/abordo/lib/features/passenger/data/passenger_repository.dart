@@ -21,5 +21,9 @@ class PassengerRepository {
 
   Future<PaymentHistory> payments() async => PaymentHistory.fromJson(await _api.get('/passenger/payments', query: {'limit': 100}));
 
+  /// Reporta que la unidad en la que acaba de pagar no es de esa ruta. Solo se acepta con un cobro ya pagado.
+  Future<void> reportCharge(String chargeId, {String reason = 'not_this_route'}) =>
+      _api.post('/public/charges/$chargeId/report', body: {'reason': reason});
+
   Future<Charge> charge(String id) async => Charge.fromJson(await _api.get('/public/charges/$id'));
 }

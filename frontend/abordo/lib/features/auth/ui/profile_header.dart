@@ -318,7 +318,7 @@ class LogoutPill extends StatelessWidget {
       label: 'Cerrar sesión',
       excludeSemantics: true,
       child: Material(
-        color: AppColors.pinkDeep,
+        color: Colors.transparent, // sin fondo
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

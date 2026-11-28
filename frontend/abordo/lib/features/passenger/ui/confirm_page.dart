@@ -118,6 +118,10 @@ class _ConfirmPageState extends ConsumerState<ConfirmPage> with SubmitMixin<Conf
                         const SizedBox(height: 2),
                         Text(u.label, style: text.titleLarge),
                         Text(u.route, style: text.bodyMedium?.copyWith(color: p.muted)),
+                        if (u.payeeName != null) ...[
+                          const SizedBox(height: 6),
+                          Text('Cobra: ${u.payeeName}', style: text.bodySmall?.copyWith(color: p.muted)),
+                        ],
                       ],
                     ),
                   ),

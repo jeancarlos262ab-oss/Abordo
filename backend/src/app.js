@@ -9,6 +9,7 @@ import { chargesRepo } from "./repositories/charges.js";
 import { passengersRepo } from "./repositories/passengers.js";
 import { settingsRepo } from "./repositories/settings.js";
 import { shiftsRepo } from "./repositories/shifts.js";
+import { trustRepo } from "./repositories/trust.js";
 import { unitsRepo } from "./repositories/units.js";
 import { usersRepo } from "./repositories/users.js";
 import { authRoutes } from "./routes/auth.js";
@@ -23,24 +24,27 @@ import { ownerService } from "./services/ownerService.js";
 import { passengerService } from "./services/passengerService.js";
 import { reportService } from "./services/reportService.js";
 import { shiftService } from "./services/shiftService.js";
+import { trustService } from "./services/trustService.js";
 
 /** Composición de dependencias: único lugar donde se "cablea" la app (facilita las pruebas). */
 export function createApp({ config, db, log = console, pey = createPeyClient(config) }) {
   const repos = {
     users: usersRepo(db), units: unitsRepo(db), shifts: shiftsRepo(db),
-    charges: chargesRepo(db), settings: settingsRepo(db), passengers: passengersRepo(db),
+    charges: chargesRepo(db), settings: settingsRepo(db), passengers: passengersRepo(db), trust: trustRepo(db),
   };
   const vault = createVault(config.encryptionKey);
   const auth = authService({ users: repos.users, config });
-  const owners = ownerService({ ...repos, vault, auth, config });
+  const owners = ownerService({ ...repos, vault, auth, config, pey });
   const passengerSvc = passengerService(repos);
   const charges = chargeService({ ...repos, ownerService: owners, passengerService: passengerSvc, pey, config });
   const shifts = shiftService(repos);
+  const trusts = trustService({ ...repos, config });
   const reports = reportService(repos);
   const authenticate = authMiddleware(auth);
 
   const app = express();
   app.disable("x-powered-by");
+  app.locals.verifyPendingOwners = () => owners.verifyPending(); // lo llama el proceso periódico de server.js
   app.set("trust proxy", 1);
   app.use(helmet());
   app.use(cors({ origin: config.corsOrigin === "*" ? true : config.corsOrigin.split(",") }));
@@ -51,7 +55,7 @@ export function createApp({ config, db, log = console, pey = createPeyClient(con
   app.use(express.json({ limit: "50kb" }));
 
   app.use("/api/auth", authRoutes({ authService: auth, authenticate }));
-  app.use("/api/public", publicRoutes({ units: repos.units, ownerService: owners, chargeService: charges, optionalAuth: optionalAuthenticate(auth) }));
+  app.use("/api/public", publicRoutes({ units: repos.units, ownerService: owners, chargeService: charges, trustService: trusts, optionalAuth: optionalAuthenticate(auth) }));
   app.use("/api/driver", authenticate, requireRole("driver"), driverRoutes({ units: repos.units, shiftService: shifts }));
   app.use("/api/passenger", authenticate, requireRole("passenger"), passengerRoutes({ passengerService: passengerSvc }));
   app.use("/api/owner", authenticate, requireRole("owner"), ownerRoutes({ ownerService: owners, reportService: reports, config }));

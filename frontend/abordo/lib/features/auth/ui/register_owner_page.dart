@@ -84,6 +84,11 @@ class _RegisterOwnerPageState extends ConsumerState<RegisterOwnerPage> with Subm
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            Text(
+              'Para empezar a cobrar verificaremos tu cuenta de pey. Es automático: lo haces desde Ajustes al entrar.',
+              style: text.bodyMedium?.copyWith(color: AppColors.graphite),
+            ),
           ],
         ),
       ),

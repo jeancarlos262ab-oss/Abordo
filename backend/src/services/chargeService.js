@@ -33,6 +33,9 @@ export function chargeService({ charges, units, shifts, ownerService, passengerS
     async create(unitCode, { payerPhone, passengerId }) {
       const unit = await units.findByCode(unitCode);
       if (!unit?.active) throw notFound("Esa unidad no existe o no está disponible.");
+      if (unit.suspended) {
+        throw new AppError(409, "unit_suspended", "Esta unidad está en revisión por reportes de pasajeros. Paga en efectivo con el chofer.");
+      }
       const settings = await ownerService.getSettings(unit.ownerId);
       if (!ownerService.canChargeWith(settings)) {
         throw new AppError(409, "unit_not_ready", "Esta unidad todavía no puede recibir pagos con CoDi.");

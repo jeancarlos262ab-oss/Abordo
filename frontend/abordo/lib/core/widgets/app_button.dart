@@ -8,7 +8,7 @@ enum ButtonKind {
   /// Acción principal: tinta en claro, rosa en oscuro.
   primary,
 
-  /// Acción secundaria: superficie neutra con borde.
+  /// Acción secundaria: sin fondo, con contorno y texto negros.
   secondary,
 
   /// Acción destructiva con énfasis (confirmaciones).
@@ -45,12 +45,13 @@ class AppButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onPressed != null && !loading;
 
-    // Todos los botones, sin excepción: fondo negro con texto e iconos blancos.
-    // [kind] se conserva para no tocar las pantallas que ya lo usan.
+    // Principal: fondo negro con texto e iconos blancos. Secundario (p. ej. "Cancelar"): sin fondo,
+    // contorno negro y texto negro, para que nunca haya dos botones negros juntos.
     final isRose = kind == ButtonKind.rose;
-    final Color bg = isRose ? AppColors.pinkDeep : AppColors.ink;
-    final Color fg = isRose ? AppColors.ink : Colors.white;
-    const side = BorderSide.none;
+    final isSecondary = kind == ButtonKind.secondary;
+    final Color bg = isSecondary ? Colors.transparent : (isRose ? AppColors.pinkDeep : AppColors.ink);
+    final Color fg = isSecondary ? context.palette.text : (isRose ? AppColors.ink : Colors.white);
+    final side = isSecondary ? BorderSide(color: context.palette.text, width: 1.5) : BorderSide.none;
 
     final child = loading
         ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.8, color: fg))
@@ -79,7 +80,7 @@ class AppButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20),
         backgroundColor: bg,
         foregroundColor: fg,
-        disabledBackgroundColor: bg.withOpacity(.38),
+        disabledBackgroundColor: isSecondary ? Colors.transparent : bg.withOpacity(.38),
         disabledForegroundColor: fg.withOpacity(.6),
         elevation: 0,
         shape: shape,

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { createHmac } from "node:crypto";
 import { createApp } from "../src/app.js";
+import { isValidClabe } from "../src/lib/clabe.js";
+import { namesMatch } from "../src/lib/names.js";
+import { AppError } from "../src/lib/errors.js";
+import { MockPeyClient } from "../src/pey/MockPeyClient.js";
 import { loadConfig } from "../src/config.js";
 import { createTestDatabase } from "./helpers/db.js";
 import { dayRangeUtc, hourMx, monthRangeUtc, todayMx } from "../src/lib/time.js";
@@ -10,8 +14,8 @@ process.env.NODE_ENV = "test";
 const config = loadConfig({ NODE_ENV: "test", PEY_MOCK_PAY_DELAY_SECONDS: "0" });
 
 let server, base, db;
-const call = async (method, path, { token, body } = {}) => {
-  const res = await fetch(base + path, {
+const call = async (method, path, { token, body, at = base } = {}) => {
+  const res = await fetch(at + path, {
     method,
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -43,7 +47,7 @@ describe("flujo completo ABORDO", () => {
     const r = await call("POST", "/api/auth/register-owner", { body: { name: "Lucía Romero", login: "lucia", secret: "contraseña-segura" } });
     assert.equal(r.status, 201);
     owner = r.body.token;
-    const s = await call("PUT", "/api/owner/settings", { token: owner, body: { businessName: "Combis Lucía", clabe: "012345678901234567", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
+    const s = await call("PUT", "/api/owner/settings", { token: owner, body: { businessName: "Combis Lucía", clabe: "012180000000000015", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
     assert.equal(s.status, 200);
     assert.deepEqual([s.body.peyConfigured, s.body.peyKeyHint], [true, "••••1234"]);
     assert.ok(!JSON.stringify(s.body).includes("abcdef"), "no debe regresar la llave");
@@ -161,7 +165,7 @@ describe("concurrencia y bordes (Postgres)", () => {
 
   before(async () => {
     owner = (await call("POST", "/api/auth/register-owner", { body: { name: "Dueño Dos", login: "dueno2", secret: "contraseña-segura" } })).body.token;
-    await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012345678901234567", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
+    await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012180000000000028", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
     u1 = (await call("POST", "/api/owner/units", { token: owner, body: { label: "U1", route: "R1", fareCents: 1000 } })).body;
     u2 = (await call("POST", "/api/owner/units", { token: owner, body: { label: "U2", route: "R2", fareCents: 2000 } })).body;
     for (const login of ["cho1", "cho2"]) await call("POST", "/api/owner/drivers", { token: owner, body: { name: `Chofer ${login}`, login, pin: "1234" } });
@@ -233,7 +237,7 @@ describe("pasajero con cuenta", () => {
 
   before(async () => {
     owner = (await call("POST", "/api/auth/register-owner", { body: { name: "Dueña Pax", login: "duenapax", secret: "contraseña-segura" } })).body.token;
-    await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012345678901234567", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
+    await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012180000000000031", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
     unit = (await call("POST", "/api/owner/units", { token: owner, body: { label: "Unidad 7", route: "Ruta 9", fareCents: 1500 } })).body;
   });
 
@@ -330,5 +334,262 @@ describe("foto de perfil", () => {
     assert.equal((await call("PUT", "/api/auth/avatar", { token: tok, body: { image: png.replace("image/png", "image/jpeg") } })).status, 400); // PNG disfrazado de JPEG
     assert.equal((await call("PUT", "/api/auth/avatar", { token: tok, body: { image: "data:text/html;base64,PGI+" } })).status, 400);
     assert.equal((await call("PUT", "/api/auth/avatar", { body: { image: png } })).status, 401);
+  });
+});
+
+describe("verificación automática de dueños", () => {
+  const CLABES = {4: "012180000000000044", 5: "012180000000000057", 6: "012180000000000060", 7: "012180000000000073", 8: "012180000000000086", 9: "012180000000000099"};
+  const keys = { peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" };
+  const register = async (login, name, at = base) =>
+    (await call("POST", "/api/auth/register-owner", { at, body: { name, login, secret: "contraseña-segura" } })).body.token;
+
+  it("valida la CLABE: dígito de control, longitud y ejemplos reales", () => {
+    assert.ok(isValidClabe("002010077777777771")); // ejemplos públicos de CLABE válidas
+    assert.ok(isValidClabe("032180000118359719"));
+    assert.ok(!isValidClabe("002010077777777772")); // dígito de control mal
+    assert.ok(!isValidClabe("012345678901234567"));
+    assert.ok(!isValidClabe("00201007777777777")); // 17 dígitos
+    assert.ok(!isValidClabe("00201007777777777a"));
+  });
+
+  it("compara nombres sin importar orden, acentos ni tipo de sociedad", () => {
+    assert.ok(namesMatch("Lucía Romero", "ROMERO GARCIA LUCIA"));
+    assert.ok(namesMatch("Combis Lucía S.A. de C.V.", "COMBIS LUCIA SA DE CV"));
+    assert.ok(!namesMatch("Lucía Romero", "PEDRO LOPEZ"));
+    assert.ok(!namesMatch("Juan", "JUAN PEREZ")); // una sola palabra no basta
+    assert.ok(!namesMatch("", "ROMERO GARCIA"));
+  });
+
+  it("una cuenta de dueño recién creada es inerte: no puede dar de alta unidades ni choferes", async () => {
+    const t = await register("nuevo1", "Nuevo Dueño");
+    const s = await call("GET", "/api/owner/settings", { token: t });
+    assert.equal(s.body.verification.status, "incomplete");
+    for (const [path, body] of [["/api/owner/units", { label: "U1", route: "R1" }], ["/api/owner/drivers", { name: "Chofer Uno", login: "chofer.nuevo1", pin: "1234" }]]) {
+      const r = await call("POST", path, { token: t, body });
+      assert.equal(r.status, 403);
+      assert.equal(r.body.error.code, "owner_not_verified");
+    }
+    assert.equal((await call("GET", "/api/owner/units", { token: t })).status, 200); // sí puede entrar y ver
+  });
+
+  it("rechaza una CLABE con dígito de control incorrecto antes de llamar a pey", async () => {
+    const t = await register("nuevo2", "Nuevo Dos");
+    const r = await call("PUT", "/api/owner/settings", { token: t, body: { clabe: "012345678901234567", ...keys } });
+    assert.equal(r.status, 400);
+  });
+
+  it("con datos correctos pey los verifica solo y se desbloquea todo", async () => {
+    const t = await register("nuevo3", "Nuevo Tres");
+    const s = await call("PUT", "/api/owner/settings", { token: t, body: { clabe: CLABES[4], ...keys } });
+    assert.equal(s.status, 200);
+    assert.equal(s.body.verification.status, "verified");
+    const u = await call("POST", "/api/owner/units", { token: t, body: { label: "U1", route: "R1" } });
+    assert.equal(u.status, 201);
+    assert.equal((await call("GET", `/api/public/units/${u.body.code}`)).body.acceptsPayments, true);
+  });
+
+  it("llaves que pey no reconoce: rechazado, sin unidades y sin cobros", async () => {
+    const t = await register("nuevo4", "Nuevo Cuatro");
+    const s = await call("PUT", "/api/owner/settings", { token: t, body: { clabe: CLABES[5], peyApiKey: "pey_bad_key_0000", peyApiSecret: "pey_secret_123456" } });
+    assert.equal(s.body.verification.status, "rejected");
+    assert.equal(s.body.verification.reason, "invalid_credentials");
+    assert.equal((await call("POST", "/api/owner/units", { token: t, body: { label: "U1", route: "R1" } })).status, 403);
+  });
+
+  it("una CLABE verificada no se puede usar en otra cuenta", async () => {
+    const t = await register("nuevo5", "Nuevo Cinco");
+    const s = await call("PUT", "/api/owner/settings", { token: t, body: { clabe: CLABES[4], ...keys } }); // ya verificada por "nuevo3"
+    assert.equal(s.body.verification.status, "rejected");
+    assert.equal(s.body.verification.reason, "clabe_in_use");
+  });
+
+  it("el titular que confirma pey debe coincidir con el nombre; al corregirlo se verifica solo", async () => {
+    const pey = new MockPeyClient({ payDelayMs: 0, holderName: "GARCIA LOPEZ MARIA" });
+    const srv = createApp({ config, db, log: { error() {} }, pey }).listen(0);
+    try {
+      const at = `http://127.0.0.1:${srv.address().port}`;
+      const t = await register("maria", "María García López", at);
+      const ok = await call("PUT", "/api/owner/settings", { at, token: t, body: { clabe: CLABES[6], ...keys } });
+      assert.equal(ok.body.verification.status, "verified");
+      assert.equal(ok.body.verification.holder, "GARCIA LOPEZ MARIA");
+
+      const t2 = await register("impostor", "Pedro Ramírez", at); // mismas llaves, otro nombre
+      const bad = await call("PUT", "/api/owner/settings", { at, token: t2, body: { clabe: CLABES[7], ...keys } });
+      assert.equal(bad.body.verification.status, "rejected");
+      assert.equal(bad.body.verification.reason, "holder_mismatch");
+      assert.equal((await call("POST", "/api/owner/units", { at, token: t2, body: { label: "U1", route: "R1" } })).status, 403);
+
+      // Si el titular real es una empresa, basta con poner el nombre del negocio.
+      const fixed = await call("PUT", "/api/owner/settings", { at, token: t2, body: { businessName: "Ramírez García López" } });
+      assert.equal(fixed.body.verification.status, "rejected"); // sigue sin coincidir (Pedro ≠ María)
+      const biz = await call("PUT", "/api/owner/settings", { at, token: t2, body: { businessName: "María García López" } });
+      assert.equal(biz.body.verification.status, "verified");
+    } finally {
+      srv.close();
+    }
+  });
+
+  it("cambiar la CLABE o las llaves quita la verificación al instante; con pey caído queda pendiente y se recupera sola", async () => {
+    let peyUp = true;
+    const base_ = new MockPeyClient({ payDelayMs: 0 });
+    const pey = Object.assign(Object.create(base_), {
+      verifyAccount: async (a) => {
+        if (!peyUp) throw new AppError(502, "pey_unreachable", "caído");
+        return base_.verifyAccount(a);
+      },
+    });
+    const app = createApp({ config, db, log: { error() {} }, pey });
+    const srv = app.listen(0);
+    try {
+      const at = `http://127.0.0.1:${srv.address().port}`;
+      const t = await register("rutas", "Rutas Unidas", at);
+      assert.equal((await call("PUT", "/api/owner/settings", { at, token: t, body: { clabe: CLABES[8], ...keys } })).body.verification.status, "verified");
+      const unit = (await call("POST", "/api/owner/units", { at, token: t, body: { label: "U1", route: "R1" } })).body;
+      assert.equal((await call("GET", `/api/public/units/${unit.code}`, { at })).body.acceptsPayments, true);
+
+      peyUp = false; // pey se cae justo cuando el dueño cambia de CLABE
+      const nueva = CLABES[9];
+      const s = await call("PUT", "/api/owner/settings", { at, token: t, body: { clabe: nueva } });
+      assert.equal(s.body.verification.status, "pending");
+      assert.equal(s.body.verification.reason, "pey_unavailable");
+      assert.equal((await call("GET", `/api/public/units/${unit.code}`, { at })).body.acceptsPayments, false); // el dinero ya no se desvía a la CLABE nueva sin verificar
+      assert.equal((await call("POST", `/api/public/units/${unit.code}/charges`, { at, body: {} })).status, 409);
+      assert.equal((await call("POST", "/api/owner/units", { at, token: t, body: { label: "U2", route: "R1" } })).status, 403);
+
+      assert.equal(await app.locals.verifyPendingOwners(), 1); // pey sigue caído: lo intenta y no avanza
+      assert.equal((await call("GET", "/api/owner/settings", { at, token: t })).body.verification.status, "pending");
+
+      peyUp = true; // pey vuelve: el proceso periódico lo verifica sin que nadie haga nada
+      await app.locals.verifyPendingOwners();
+      assert.equal((await call("GET", "/api/owner/settings", { at, token: t })).body.verification.status, "verified");
+      assert.equal((await call("GET", `/api/public/units/${unit.code}`, { at })).body.acceptsPayments, true);
+    } finally {
+      srv.close();
+    }
+  });
+});
+
+describe("anti-suplantación de ruta", () => {
+  const CLABES = {10: "012180000000000109", 11: "012180000000000112", 12: "012180000000000125", 13: "012180000000000138", 14: "012180000000000141", 15: "012180000000000154", 16: "012180000000000167", 17: "012180000000000170"};
+  const keys = { peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" };
+  const cfg = (extra = {}) => loadConfig({ NODE_ENV: "test", PEY_MOCK_PAY_DELAY_SECONDS: "0", ...extra });
+  const open = (extra, pey) => {
+    const srv = createApp({ config: cfg(extra), db, log: { error() {} }, ...(pey ? { pey } : {}) }).listen(0);
+    return { srv, at: `http://127.0.0.1:${srv.address().port}` };
+  };
+  /** Dueño verificado con `units` unidades; devuelve su token y los códigos. */
+  const owner = async (at, login, name, clabe, units = 1) => {
+    const token = (await call("POST", "/api/auth/register-owner", { at, body: { name, login, secret: "contraseña-segura" } })).body.token;
+    assert.equal((await call("PUT", "/api/owner/settings", { at, token, body: { clabe, ...keys } })).body.verification.status, "verified");
+    const codes = [];
+    for (let i = 1; i <= units; i++) codes.push((await call("POST", "/api/owner/units", { at, token, body: { label: `Unidad ${i}`, route: "Ruta 52" } })).body.code);
+    return { token, codes };
+  };
+  /** Un pasajero (sin cuenta) paga un pasaje; devuelve el id del cobro ya pagado. */
+  const pay = async (at, code) => {
+    const c = await call("POST", `/api/public/units/${code}/charges`, { at, body: {} });
+    assert.equal(c.status, 201);
+    assert.equal((await call("GET", `/api/public/charges/${c.body.id}`, { at })).body.status, "paid");
+    return c.body.id;
+  };
+  const report = (at, chargeId, reason = "not_this_route") => call("POST", `/api/public/charges/${chargeId}/report`, { at, body: { reason } });
+  const accepts = async (at, code) => (await call("GET", `/api/public/units/${code}`, { at })).body.acceptsPayments;
+
+  it("solo reporta quien ya pagó; un cobro reporta una sola vez; el motivo se valida", async () => {
+    const { srv, at } = open();
+    try {
+      const o = await owner(at, "anti1", "Anti Uno", CLABES[10]);
+      const pending = (await call("POST", `/api/public/units/${o.codes[0]}/charges`, { at, body: {} })).body.id; // aún sin pagar
+      const r = await report(at, pending);
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error.code, "not_paid");
+      const paid = await pay(at, o.codes[0]);
+      assert.equal((await report(at, paid)).status, 204);
+      assert.equal((await report(at, paid)).status, 204); // idempotente
+      const n = (await db.query("SELECT COUNT(*)::int AS n FROM unit_reports")).rows[0].n;
+      assert.ok(n >= 1);
+      assert.equal((await call("POST", `/api/public/charges/${paid}/report`, { at, body: { reason: "porque sí" } })).status, 400);
+      assert.equal((await report(at, "00000000-0000-4000-8000-000000000000")).status, 404);
+    } finally { srv.close(); }
+  });
+
+  it("3 pasajeros distintos suspenden la unidad sola; con 2 reportes (o el mismo repetido) no", async () => {
+    const { srv, at } = open();
+    try {
+      const o = await owner(at, "anti2", "Anti Dos", CLABES[11]);
+      const code = o.codes[0];
+      const [a, b, c] = [await pay(at, code), await pay(at, code), await pay(at, code)];
+      await report(at, a); await report(at, a); await report(at, b);
+      assert.equal(await accepts(at, code), true); // 2 reportes distintos: todavía cobra
+      await report(at, c);
+      assert.equal(await accepts(at, code), false);
+      const r = await call("POST", `/api/public/units/${code}/charges`, { at, body: {} });
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error.code, "unit_suspended");
+      assert.equal((await call("GET", "/api/owner/settings", { at, token: o.token })).body.verification.status, "verified"); // la cuenta sigue
+      const units = (await call("GET", "/api/owner/units", { at, token: o.token })).body.units;
+      assert.equal(units[0].suspended, true);
+    } finally { srv.close(); }
+  });
+
+  it("la reincidencia suspende al dueño, bloquea su CLABE y no se revierte guardando los ajustes de nuevo", async () => {
+    const { srv, at } = open();
+    try {
+      const o = await owner(at, "anti3", "Anti Tres", CLABES[12], 2);
+      for (const code of o.codes) {
+        const ids = [await pay(at, code), await pay(at, code), await pay(at, code)];
+        for (const id of ids) await report(at, id, "wrong_owner");
+      }
+      const s = await call("GET", "/api/owner/settings", { at, token: o.token });
+      assert.equal(s.body.verification.status, "suspended");
+      for (const code of o.codes) assert.equal(await accepts(at, code), false);
+      assert.equal((await call("POST", "/api/owner/units", { at, token: o.token, body: { label: "U9", route: "R" } })).status, 403);
+
+      // Reintentar con los mismos datos, o con otros, no lo reactiva.
+      assert.equal((await call("PUT", "/api/owner/settings", { at, token: o.token, body: { clabe: CLABES[13], ...keys } })).body.verification.status, "suspended");
+      assert.equal((await call("POST", "/api/owner/verification", { at, token: o.token })).body.verification.status, "suspended");
+
+      // Su CLABE original no sirve en otra cuenta.
+      const otro = (await call("POST", "/api/auth/register-owner", { at, body: { name: "Otra Persona", login: "anti3b", secret: "contraseña-segura" } })).body.token;
+      const v = await call("PUT", "/api/owner/settings", { at, token: otro, body: { clabe: CLABES[12], ...keys } });
+      assert.equal(v.body.verification.reason, "clabe_blocked");
+    } finally { srv.close(); }
+  });
+
+  it("en una unidad con mucho movimiento hace falta una fracción de los pagos, no solo el mínimo", async () => {
+    const { srv, at } = open({ TRUST_MIN_REPORTS: "2", TRUST_REPORT_RATIO: "0.5" });
+    try {
+      const o = await owner(at, "anti4", "Anti Cuatro", CLABES[14]);
+      const ids = [];
+      for (let i = 0; i < 6; i++) ids.push(await pay(at, o.codes[0])); // 6 pagos → hacen falta max(2, 3) = 3 reportes
+      await report(at, ids[0]); await report(at, ids[1]);
+      assert.equal(await accepts(at, o.codes[0]), true);
+      await report(at, ids[2]);
+      assert.equal(await accepts(at, o.codes[0]), false);
+    } finally { srv.close(); }
+  });
+
+  it("una cuenta recién verificada tiene tope de unidades", async () => {
+    const { srv, at } = open({ NEW_OWNER_MAX_UNITS: "2" });
+    try {
+      const o = await owner(at, "anti5", "Anti Cinco", CLABES[15], 2);
+      const r = await call("POST", "/api/owner/units", { at, token: o.token, body: { label: "U3", route: "R" } });
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error.code, "unit_limit");
+      // Pasado el periodo de prueba, el tope se quita solo.
+      await db.query("UPDATE owner_settings SET first_verified_at = now() - interval '30 days' WHERE first_verified_at IS NOT NULL AND owner_id = (SELECT id FROM users WHERE login = 'anti5')");
+      assert.equal((await call("POST", "/api/owner/units", { at, token: o.token, body: { label: "U3", route: "R" } })).status, 201);
+    } finally { srv.close(); }
+  });
+
+  it("el pasajero ve el titular que confirmó pey, no el nombre que escribió el dueño", async () => {
+    const pey = new MockPeyClient({ payDelayMs: 0, holderName: "GARCIA LOPEZ MARIA" });
+    const { srv, at } = open({}, pey);
+    try {
+      const token = (await call("POST", "/api/auth/register-owner", { at, body: { name: "María García López", login: "anti6", secret: "contraseña-segura" } })).body.token;
+      await call("PUT", "/api/owner/settings", { at, token, body: { businessName: "Transportes Oficiales Ruta 52", clabe: CLABES[16], ...keys } });
+      const code = (await call("POST", "/api/owner/units", { at, token, body: { label: "U1", route: "Ruta 52" } })).body.code;
+      assert.equal((await call("GET", `/api/public/units/${code}`, { at })).body.payeeName, "GARCIA LOPEZ MARIA");
+    } finally { srv.close(); }
   });
 });

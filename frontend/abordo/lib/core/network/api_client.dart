@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 
 import '../config/app_config.dart';
 import 'api_exception.dart';
+import 'network_activity.dart';
+import 'network_activity.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -21,7 +23,9 @@ class ApiClient {
                 receiveTimeout: AppConfig.receiveTimeout,
                 contentType: Headers.jsonContentType,
               ),
-            );
+            ) {
+    _dio.interceptors.add(NetworkActivity.interceptor);
+  }
 
   final Dio _dio;
   final String? Function() _getToken;
