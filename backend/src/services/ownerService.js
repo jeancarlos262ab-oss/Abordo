@@ -24,7 +24,7 @@ const verificationView = (s) => {
   return { status: "rejected", reason, message: REASON_TEXT[reason] ?? "No pudimos verificar tu cuenta." };
 };
 
-export function ownerService({ users, units, settings, vault, auth, config, pey }) {
+export function ownerService({ users, units, routes, settings, vault, auth, config, pey }) {
   const view = (s) => ({
     businessName: s.businessName,
     clabe: s.clabe,
@@ -33,6 +33,7 @@ export function ownerService({ users, units, settings, vault, auth, config, pey 
     verification: verificationView(s),
   });
   const driverView = ({ id, name, login, active }) => ({ id, name, login, active });
+  const routeView = ({ ownerId, ...r }) => r;
   const unitView = (u) => ({ ...u, ownerId: undefined, qrContent: `${config.publicBaseUrl}/u/${u.code}` });
 
   // Helpers sobre un `settings` ya leído: permiten consultar la base UNA vez por operación.
@@ -77,6 +78,16 @@ export function ownerService({ users, units, settings, vault, auth, config, pey 
       if (uniqueViolationOf(err) !== "uq_verified_clabe") throw err;
       return (await settings.recordVerification(ownerId, s.credRev, { ok: false, reason: "clabe_in_use" })) ?? (await settings.get(ownerId));
     }
+  }
+
+  const MAX_ROUTES = 30;
+
+  /** Si la unidad se liga a una ruta (`routeId`), el nombre de la ruta se guarda como su texto de ruta. */
+  async function withRoute(ownerId, data) {
+    if (data.routeId === undefined || data.routeId === null) return data;
+    const r = await routes.findOwned(ownerId, data.routeId);
+    if (!r) throw notFound("No encontramos esa ruta.");
+    return { ...data, route: r.name };
   }
 
   return {
@@ -139,11 +150,47 @@ export function ownerService({ users, units, settings, vault, auth, config, pey 
       if (since && Date.now() - Date.parse(since) < days * 86_400_000 && (await units.list(ownerId)).length >= max) {
         throw new AppError(409, "unit_limit", `Tu cuenta es nueva y por ahora puede tener hasta ${max} unidades. El límite se quita solo con el tiempo.`);
       }
-      return unitView(await units.create(ownerId, data));
+      return unitView(await units.create(ownerId, await withRoute(ownerId, data)));
     },
     async updateUnit(ownerId, id, data) {
       if (!(await units.findOwned(ownerId, id))) throw notFound("No encontramos esa unidad.");
-      return unitView(await units.update(id, data));
+      return unitView(await units.update(id, await withRoute(ownerId, data)));
+    },
+
+    // Rutas con mapa: inicio, paradas y fin los marca el dueño.
+    async listRoutes(ownerId) {
+      return (await routes.list(ownerId)).map(routeView);
+    },
+    async createRoute(ownerId, data) {
+      if ((await routes.count(ownerId)) >= MAX_ROUTES) throw new AppError(409, "route_limit", `Puedes tener hasta ${MAX_ROUTES} rutas.`);
+      try {
+        return routeView(await routes.create(ownerId, data));
+      } catch (err) {
+        if (uniqueViolationOf(err) === "uq_routes_owner_name") throw conflict("Ya tienes una ruta con ese nombre.");
+        throw err;
+      }
+    },
+    async updateRoute(ownerId, id, data) {
+      const r = await routes.findOwned(ownerId, id);
+      if (!r) throw notFound("No encontramos esa ruta.");
+      if (data.name === undefined && data.points === undefined) throw badRequest("No hay nada que cambiar.");
+      try {
+        const saved = routeView(await routes.update(id, data));
+        // Las unidades ligadas guardan el nombre como texto: si la ruta cambia de nombre, se actualizan.
+        if (data.name && data.name !== r.name) await units.renameRoute(id, data.name);
+        return saved;
+      } catch (err) {
+        if (uniqueViolationOf(err) === "uq_routes_owner_name") throw conflict("Ya tienes una ruta con ese nombre.");
+        throw err;
+      }
+    },
+    async deleteRoute(ownerId, id) {
+      if (!(await routes.findOwned(ownerId, id))) throw notFound("No encontramos esa ruta.");
+      await routes.remove(id);
+    },
+    /** Mapa público: las rutas de todos los dueños verificados. */
+    async publicRoutes() {
+      return (await routes.listPublic()).map(({ ownerId, active, ...r }) => r);
     },
 
     async listDrivers(ownerId) {

@@ -73,6 +73,7 @@ class CoverPainter extends CustomPainter {
     _stars(canvas, size, sc, s);
     _sun(canvas, size, sc);
     _moon(canvas, size, sc);
+    _rainbow(canvas, size, sc);
     _clouds(canvas, size, sc, s);
     _festivalSky(canvas, size, sc, s);
 
@@ -99,7 +100,7 @@ class CoverPainter extends CustomPainter {
   }
 
   void _stars(Canvas canvas, Size size, CoverScene sc, double s) {
-    final a = ((sc.night - .35) / .65).clamp(0.0, 1.0).toDouble();
+    final a = ((sc.night - .35) / .65).clamp(0.0, 1.0).toDouble() * (1 - sc.cloudiness);
     if (a <= .01) return;
     final moon = Offset(sc.moonX * size.width, sc.moonY * size.height);
     final moonR = size.height * .075;
@@ -160,22 +161,53 @@ class CoverPainter extends CustomPainter {
     canvas.restore();
   }
 
+  /// Arcoíris tenue: aparece solo con sol y lluvia a la vez, en el lado opuesto al sol.
+  void _rainbow(Canvas canvas, Size size, CoverScene sc) {
+    final a = (sc.rain * 2).clamp(0.0, 1.0) * ((.85 - sc.cloudiness) / .4).clamp(0.0, 1.0) * sc.sunAlpha * (1 - sc.night);
+    if (a <= .02) return;
+    final w = size.width;
+    final h = size.height;
+    final cx = (1 - sc.sunX).clamp(.25, .75).toDouble() * w;
+    final r0 = h * .62;
+    final center = Offset(cx, h * CoverScene.horizon + r0 * .35);
+    final t = h * .018;
+    const colors = [
+      Color(0xFFE5383B), Color(0xFFF58A07), Color(0xFFFFD166), Color(0xFF2FBF71),
+      Color(0xFF4DA8DA), Color(0xFF5B5BD6), Color(0xFF9B5DE5),
+    ];
+    for (var i = 0; i < colors.length; i++) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: r0 - i * t),
+        math.pi,
+        math.pi,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = t
+          ..color = colors[i].withOpacity(.3 * a),
+      );
+    }
+  }
+
   void _clouds(Canvas canvas, Size size, CoverScene sc, double s) {
     if (sc.cloud.opacity <= .02) return;
     final w = size.width;
     final h = size.height;
-    const periods = [120.0, 150.0, 200.0, 300.0];
-    const ys = [.2, .12, .3, .08];
+    const periods = [120.0, 150.0, 200.0, 300.0, 100.0, 120.0, 150.0, 200.0];
+    const ys = [.2, .12, .3, .08, .22, .16, .05, .26];
+    // Nublado: hasta 8 nubes y más grandes; despejado: las 4 de siempre.
+    final count = 4 + (sc.cloudiness * 4).round();
+    final grow = 1 + .45 * sc.cloudiness;
 
     if (clouds.isNotEmpty) {
       // Nubes SVG: el color de la escena las tiñe (blancas de día, rosadas al atardecer, tenues de noche).
-      const types = [0, 1, 2, 1];
+      const types = [0, 1, 2, 1, 2, 0, 1, 0];
       final tint = Paint()
         ..colorFilter = ColorFilter.mode(sc.cloud.withOpacity(1), BlendMode.modulate)
         ..color = Colors.white.withOpacity((sc.cloud.opacity * 1.8).clamp(0.0, 1.0).toDouble());
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < count; i++) {
         final pic = clouds[types[i] % clouds.length];
-        final k = h / 300 * (i.isEven ? 1.0 : .8);
+        final k = h / 300 * (i.isEven ? 1.0 : .8) * grow;
         final cw = 140 * k;
         final ch = cw * pic.size.height / pic.size.width;
         final q = (s / periods[i] + _h(i, 7)) % 1.0;
@@ -191,8 +223,8 @@ class CoverPainter extends CustomPainter {
     }
 
     final paint = Paint()..color = sc.cloud;
-    for (var i = 0; i < 4; i++) {
-      final k = h / 300 * (i.isEven ? 1.0 : .8);
+    for (var i = 0; i < count; i++) {
+      final k = h / 300 * (i.isEven ? 1.0 : .8) * grow;
       final cw = 90 * k;
       final q = (s / periods[i] + _h(i, 7)) % 1.0;
       final x = -cw + q * (w + 2 * cw);
@@ -347,9 +379,51 @@ class CoverPainter extends CustomPainter {
   // ───────────────────────────── capa delantera ─────────────────────────────
 
   void _paintFront(Canvas canvas, Size size, CoverScene sc, double s) {
+    _rain(canvas, size, sc, s);
     sc.festivals.forEach((f, weight) {
       _fade(canvas, size, weight, () => _festivalFront(canvas, size, sc, s, f));
     });
+  }
+
+  // ───────────────────────────── lluvia ─────────────────────────────
+
+  /// Gotas inclinadas que caen delante del camión, un velo gris y, con tormenta, relámpagos.
+  /// Los periodos dividen exactamente [loopSeconds], así el ciclo no da saltos.
+  void _rain(Canvas canvas, Size size, CoverScene sc, double s) {
+    final r = sc.rain;
+    if (r <= .02) return;
+    final w = size.width;
+    final h = size.height;
+    final k = (h / 300).clamp(.5, 1.4).toDouble();
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF20252E).withOpacity(.10 + .12 * r));
+
+    const periods = [.5, .6, .75, 1.0];
+    final n = (40 + 130 * r).round();
+    final len = 16 * k;
+    final slant = .22;
+    final path = Path();
+    for (var i = 0; i < n; i++) {
+      final q = (s / periods[i % 4] + _h(i, 11)) % 1.0;
+      final y = -len + q * (h + len);
+      final x = _h(i, 12) * (w + h * slant) - y * slant;
+      path.moveTo(x, y);
+      path.lineTo(x - len * slant, y + len);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 1.1 * k
+        ..color = const Color(0xFFDCE6F2).withOpacity(.30 + .30 * r),
+    );
+
+    if (sc.storm) {
+      // Destello breve cada 6 s (6 divide 600).
+      final t = s % 6.0;
+      final flash = t < .12 ? 1 - t / .12 : (t > .3 && t < .4 ? .6 * (1 - (t - .3) / .1) : 0.0);
+      if (flash > 0) canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white.withOpacity(.35 * flash));
+    }
   }
 
   // ───────────────────────────── fiestas ─────────────────────────────

@@ -4,14 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
+import '../network/api_exception.dart';
+import '../state/routes_provider.dart';
+import '../utils/route_info.dart';
 import '../utils/route_path.dart';
 import 'dialogs.dart';
+import 'state_views.dart';
 
 /// Vistas del mapa que el usuario puede elegir (como en cualquier app de mapas).
 enum MapKind {
@@ -42,9 +47,31 @@ class RouteMap extends StatefulWidget {
     this.caption,
     this.onTap,
     this.controlsTop = 10,
+    this.controlsBottom = 10,
+    this.routes = const [],
+    this.selectedId,
+    this.showLoader = true,
+    this.loaderTop = 12,
+    this.onReady,
   });
 
   final RoutePath path;
+
+  /// Varias rutas a la vez (cada una de su color). Si se da, tiene prioridad sobre [path].
+  final List<RouteInfo> routes;
+
+  /// Ruta resaltada (las demás se atenúan y el mapa se centra en ella). Null = todas por igual.
+  final String? selectedId;
+
+  /// Gira negro en la esquina superior derecha mientras el mapa carga.
+  final bool showLoader;
+  final double loaderTop;
+
+  /// Se llama una vez cuando el mapa terminó de cargar.
+  final VoidCallback? onReady;
+
+  /// Distancia de los botones laterales al borde de abajo (para dejar sitio a una barra debajo).
+  final double controlsBottom;
   final double height;
 
   /// Mover, hacer zoom, girar e inclinar con los dedos.
@@ -70,14 +97,47 @@ class _RouteMapState extends State<RouteMap> {
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
   bool _ready = false;
-  static const _tilt = 60.0; // siempre en 3D
+  bool _styleLoaded = false;
+  bool _is3d = true;
   bool _located = false;
+  int _gen = 0; // evita que dos redibujados seguidos se mezclen
 
-  List<LatLng> get _line => widget.path.points.map((p) => LatLng(p.lat, p.lng)).toList();
+  static const _tilt3d = 60.0;
+  double get _tilt => _is3d ? _tilt3d : 0;
 
-  LatLngBounds get _bounds {
-    final l = _line;
-    final lats = l.map((e) => e.latitude), lngs = l.map((e) => e.longitude);
+  /// México completo: lo que se ve mientras aún no hay ninguna ruta que mostrar.
+  static const _mexico = LatLng(23.6345, -102.5528);
+
+  /// Rutas con trazo, ya con su color. Sin `routes` se dibuja el [RouteMap.path] suelto.
+  List<({RouteInfo? info, List<LatLng> line, Color color, bool selected})> get _lines {
+    if (widget.routes.isEmpty) {
+      return [(info: null, line: widget.path.points.map((p) => LatLng(p.lat, p.lng)).toList(), color: AppColors.rose, selected: true)];
+    }
+    final out = <({RouteInfo? info, List<LatLng> line, Color color, bool selected})>[];
+    for (var i = 0; i < widget.routes.length; i++) {
+      final r = widget.routes[i];
+      if (!r.hasPath) continue;
+      out.add((
+        info: r,
+        line: r.path!.points.map((p) => LatLng(p.lat, p.lng)).toList(),
+        color: RouteInfo.colorAt(i),
+        selected: widget.selectedId == null || widget.selectedId == r.id,
+      ));
+    }
+    return out;
+  }
+
+  /// Puntos que debe abarcar la cámara: la ruta elegida o todas.
+  List<LatLng> get _focus {
+    final lines = _lines;
+    final chosen = widget.selectedId == null ? lines : lines.where((l) => l.info?.id == widget.selectedId).toList();
+    return [for (final l in (chosen.isEmpty ? lines : chosen)) ...l.line];
+  }
+
+  LatLngBounds? get _bounds {
+    final pts = _focus;
+    if (pts.length < 2) return null;
+    final lats = pts.map((e) => e.latitude), lngs = pts.map((e) => e.longitude);
     return LatLngBounds(
       southwest: LatLng(lats.reduce((a, b) => a < b ? a : b), lngs.reduce((a, b) => a < b ? a : b)),
       northeast: LatLng(lats.reduce((a, b) => a > b ? a : b), lngs.reduce((a, b) => a > b ? a : b)),
@@ -86,32 +146,74 @@ class _RouteMapState extends State<RouteMap> {
 
   LatLng get _center {
     final b = _bounds;
+    if (b == null) return _mexico;
     return LatLng((b.southwest.latitude + b.northeast.latitude) / 2, (b.southwest.longitude + b.northeast.longitude) / 2);
   }
 
-  /// Se llama cada vez que carga un estilo (también al cambiar de vista): vuelve a dibujar la ruta.
-  Future<void> _onStyleLoaded() async {
+  /// Dibuja todas las rutas. Se llama al cargar un estilo (también al cambiar de vista) y cuando
+  /// cambian las rutas o la ruta elegida.
+  Future<void> _draw() async {
     final c = _map;
-    if (c == null) return;
-    final line = _line;
-    await c.addLine(LineOptions(geometry: line, lineColor: '#231F20', lineWidth: 9, lineJoin: 'round'));
-    await c.addLine(LineOptions(geometry: line, lineColor: '#F7B5CD', lineWidth: 5, lineJoin: 'round'));
-    await c.addCircle(CircleOptions(geometry: line.first, circleRadius: 8, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
-    await c.addCircle(CircleOptions(geometry: line.last, circleRadius: 10, circleColor: '#F7B5CD', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
+    if (c == null || !_styleLoaded) return;
+    final gen = ++_gen;
+    await c.clearLines();
+    await c.clearCircles();
+    final multi = widget.routes.isNotEmpty;
+    for (final l in _lines) {
+      if (gen != _gen || !mounted) return;
+      final hex = RouteInfo.hex(l.color);
+      final strong = l.selected;
+      final opacity = strong ? 1.0 : .35;
+      await c.addLine(LineOptions(geometry: l.line, lineColor: '#231F20', lineWidth: strong ? 9 : 6, lineJoin: 'round', lineOpacity: opacity));
+      await c.addLine(LineOptions(geometry: l.line, lineColor: hex, lineWidth: strong ? 5 : 3, lineJoin: 'round', lineOpacity: opacity));
+      // Salida y destino (en el modo de varias rutas, solo de la ruta resaltada).
+      if (!multi || (strong && widget.selectedId != null)) {
+        // Paradas intermedias que marcó el dueño (círculos chicos); inicio blanco y fin del color de la ruta.
+        final stops = l.info?.stops ?? const <RouteStop>[];
+        for (var i = 1; i < stops.length - 1; i++) {
+          await c.addCircle(CircleOptions(geometry: LatLng(stops[i].lat, stops[i].lng), circleRadius: 6, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 3));
+        }
+        await c.addCircle(CircleOptions(geometry: l.line.first, circleRadius: 9, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
+        await c.addCircle(CircleOptions(geometry: l.line.last, circleRadius: 10, circleColor: hex, circleStrokeColor: '#231F20', circleStrokeWidth: 4));
+      }
+    }
+  }
+
+  Future<void> _onStyleLoaded() async {
+    _styleLoaded = true;
+    await _draw();
     if (mounted && !_ready) {
       setState(() => _ready = true);
+      widget.onReady?.call();
       _fit(animate: false);
     }
   }
 
+  @override
+  void didUpdateWidget(RouteMap old) {
+    super.didUpdateWidget(old);
+    if (!_styleLoaded) return;
+    if (!identical(old.routes, widget.routes) || old.selectedId != widget.selectedId || old.path != widget.path) {
+      _draw();
+      _fit();
+    }
+  }
+
   Future<void> _fit({bool animate = true}) async {
-    final u = CameraUpdate.newLatLngBounds(_bounds, left: 48, top: 56, right: 48, bottom: 48);
+    final b = _bounds;
+    if (b == null) return; // sin rutas se queda la vista general
+    final u = CameraUpdate.newLatLngBounds(b, left: 48, top: 56, right: 48, bottom: 48);
     if (animate) {
       await _map?.animateCamera(u);
     } else {
       await _map?.moveCamera(u);
     }
     await _map?.moveCamera(CameraUpdate.tiltTo(_tilt));
+  }
+
+  Future<void> _toggle3d() async {
+    setState(() => _is3d = !_is3d);
+    await _map?.animateCamera(CameraUpdate.tiltTo(_tilt));
   }
 
   Future<void> _goToMe() async {
@@ -152,11 +254,10 @@ class _RouteMapState extends State<RouteMap> {
     final text = Theme.of(context).textTheme;
     final map = MapLibreMap(
       styleString: _kind.style,
-      initialCameraPosition: CameraPosition(target: _center, zoom: 12, tilt: _tilt),
+      initialCameraPosition: CameraPosition(target: _center, zoom: _bounds == null ? 4.5 : 12, tilt: _tilt),
       onMapCreated: (c) => _map = c,
       onStyleLoadedCallback: _onStyleLoaded,
-      compassEnabled: widget.interactive && widget.controls,
-      compassViewPosition: CompassViewPosition.topLeft,
+      compassEnabled: false, // la brújula está entre los botones laterales
       myLocationEnabled: _located,
       rotateGesturesEnabled: widget.interactive,
       tiltGesturesEnabled: widget.interactive,
@@ -174,7 +275,7 @@ class _RouteMapState extends State<RouteMap> {
         children: [
           ColoredBox(color: p.field),
           map,
-          if (!_ready) const Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3))),
+          if (widget.showLoader && !_ready) Positioned(right: 14, top: widget.loaderTop, child: const MapLoader()),
           if (widget.caption != null)
             Positioned(
               left: 12,
@@ -195,27 +296,25 @@ class _RouteMapState extends State<RouteMap> {
             Positioned(
               right: 10,
               top: widget.controlsTop,
-              child: Column(
-                children: [
-                  _MapButton(icon: Icons.layers_outlined, label: 'Vista del mapa', onTap: _pickKind),
-                  const SizedBox(height: 8),
-                  _MapButton(icon: Icons.route_outlined, label: 'Centrar la ruta', onTap: _fit),
-                  const SizedBox(height: 8),
-                  _MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: _goToMe),
-                ],
-              ),
-            ),
-          if (widget.controls && widget.interactive)
-            Positioned(
-              right: 10,
-              bottom: 10,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Dimens.rMd), border: Border.all(color: p.border)),
+              bottom: widget.controlsBottom,
+              // Todos los controles del mapa en una sola columna lateral (con scroll si la pantalla es baja).
+              child: SingleChildScrollView(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _ZoomButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
-                    Container(height: 1, width: 28, color: p.border),
-                    _ZoomButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
+                    _MapButton(icon: Icons.layers_outlined, label: 'Vista del mapa', onTap: _pickKind),
+                    const SizedBox(height: 8),
+                    _MapButton(label: _is3d ? 'Cambiar a 2D' : 'Cambiar a 3D', active: _is3d, onTap: _toggle3d, text: _is3d ? '3D' : '2D'),
+                    const SizedBox(height: 8),
+                    _MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () => _map?.animateCamera(CameraUpdate.bearingTo(0))),
+                    const SizedBox(height: 8),
+                    _MapButton(icon: Icons.route_outlined, label: 'Centrar las rutas', onTap: _fit),
+                    const SizedBox(height: 8),
+                    _MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: _goToMe),
+                    const SizedBox(height: 8),
+                    _MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
+                    const SizedBox(height: 8),
+                    _MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
                   ],
                 ),
               ),
@@ -235,8 +334,9 @@ class _RouteMapState extends State<RouteMap> {
 }
 
 class _MapButton extends StatelessWidget {
-  const _MapButton({required this.icon, required this.label, required this.onTap, this.active = false});
-  final IconData icon;
+  const _MapButton({this.icon, required this.label, required this.onTap, this.active = false, this.text});
+  final IconData? icon;
+  final String? text;
   final String label;
   final VoidCallback onTap;
   final bool active;
@@ -254,26 +354,17 @@ class _MapButton extends StatelessWidget {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
-          child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: Colors.white)),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: text != null
+                ? Center(child: Text(text!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)))
+                : Icon(icon, size: 22, color: Colors.white),
+          ),
         ),
       ),
     );
   }
-}
-
-class _ZoomButton extends StatelessWidget {
-  const _ZoomButton({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: Material(color: AppColors.ink, child: InkWell(onTap: onTap, child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: Colors.white)))),
-      );
 }
 
 class _KindTile extends StatelessWidget {
@@ -314,68 +405,317 @@ class _KindTile extends StatelessWidget {
   }
 }
 
+/// Girador negro sobre un círculo blanco: se ve igual sobre el mapa claro, el satélite o el fondo de la app.
+class MapLoader extends StatelessWidget {
+  const MapLoader({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        liveRegion: true,
+        label: 'Cargando',
+        child: ExcludeSemantics(
+          child: Container(
+            width: 36,
+            height: 36,
+            padding: const EdgeInsets.all(8),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2))],
+            ),
+            child: const CircularProgressIndicator(strokeWidth: 3, color: AppColors.ink),
+          ),
+        ),
+      );
+}
+
 /// Mapa en pantalla completa con todos sus controles.
-class RouteMapPage extends StatelessWidget {
-  const RouteMapPage({super.key, this.path = RoutePath.demo, this.title = 'Rutas'});
-  final RoutePath path;
+/// Sin [path] muestra **todas las rutas que los dueños han creado** (desde el servidor), cada una de su color,
+/// con una tira abajo para elegir una; con [path] muestra solo ese recorrido.
+class RouteMapPage extends ConsumerStatefulWidget {
+  const RouteMapPage({super.key, this.path, this.title = 'Rutas'});
+  final RoutePath? path;
   final String title;
+
+  /// Ruta para abrir el mapa: entra con un desvanecido corto y la pantalla de abajo no se desliza ni se
+  /// encima (con el deslizamiento global, el mapa nativo y la pantalla anterior se veían a la vez).
+  static Route<void> route({RoutePath? path, String title = 'Rutas'}) => PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 200),
+        reverseTransitionDuration: const Duration(milliseconds: 150),
+        pageBuilder: (_, __, ___) => RouteMapPage(path: path, title: title),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(opacity: animation, child: child),
+      );
+
+  @override
+  ConsumerState<RouteMapPage> createState() => _RouteMapPageState();
+}
+
+class _RouteMapPageState extends ConsumerState<RouteMapPage> {
+  String? _selected;
+  bool _mapReady = false;
+
+  /// El mapa nativo se crea cuando la pantalla ya terminó de entrar: crearlo a media transición es lo
+  /// más caro (y es cuando se notaba encimado y trabado).
+  bool _mapOn = false;
+  Animation<double>? _anim;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_mapOn || _anim != null) return;
+    final a = ModalRoute.of(context)?.animation;
+    if (a == null || a.status == AnimationStatus.completed) {
+      _mapOn = true;
+    } else {
+      _anim = a..addStatusListener(_onAnim);
+    }
+  }
+
+  void _onAnim(AnimationStatus st) {
+    if (st != AnimationStatus.completed) return;
+    _anim?.removeStatusListener(_onAnim);
+    if (mounted) setState(() => _mapOn = true);
+  }
+
+  @override
+  void dispose() {
+    _anim?.removeStatusListener(_onAnim);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final text = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final media = MediaQuery.of(context);
+    final all = widget.path == null;
+    final async = all ? ref.watch(routesProvider) : null;
+    final routes = async?.valueOrNull ?? const <RouteInfo>[];
+    final loading = !_mapOn || !_mapReady || (async?.isLoading ?? false);
+    final drawable = routes.where((r) => r.hasPath).length;
+    const chipsH = 44.0;
+    final showChips = all && routes.isNotEmpty;
+    final selectedRoute = _selected == null ? null : routes.where((r) => r.id == _selected).firstOrNull;
+    final bottomInset = media.padding.bottom + 10 + (showChips ? chipsH + 10 : 0);
+
     return Scaffold(
       // Equivale a una barra rosa escondida: nadie la ve, pero fija los iconos del celular en negro
       // (y no heredan el blanco del inicio).
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent),
         child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // El mapa ocupa toda la pantalla, hasta los bordes.
-          LayoutBuilder(builder: (context, c) => RouteMap(path: path, height: c.maxHeight, controlsTop: MediaQuery.paddingOf(context).top + 64 + 12)),
-          // Botón de regreso y título encima del mapa, sobre un degradado suave para que se lean.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [p.background.withOpacity(.95), p.background.withOpacity(0)],
-                ),
+          fit: StackFit.expand,
+          children: [
+            // El mapa ocupa toda la pantalla, hasta los bordes.
+            if (!_mapOn)
+              ColoredBox(color: p.field)
+            else
+            LayoutBuilder(
+              builder: (context, c) => RouteMap(
+                path: widget.path ?? RoutePath.demo,
+                routes: routes,
+                selectedId: _selected,
+                height: c.maxHeight,
+                controlsTop: media.padding.top + 64 + 12,
+                controlsBottom: bottomInset,
+                showLoader: false, // el girador va en la cabecera, encima del degradado
+                onReady: () => setState(() => _mapReady = true),
               ),
-              child: SafeArea(
-                bottom: false,
-                child: SizedBox(
-                  height: 64,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 4),
-                      IconButton(
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        tooltip: 'Regresar',
-                        style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
-                        icon: const Icon(AppIcons.back, size: 24),
-                      ),
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text(title, textAlign: TextAlign.center, style: text.titleLarge?.copyWith(color: AppColors.ink), overflow: TextOverflow.ellipsis),
+            ),
+            // Botón de regreso y título encima del mapa, sobre un degradado suave para que se lean.
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [p.background.withOpacity(.95), p.background.withOpacity(0)],
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: SizedBox(
+                    height: 64,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 4),
+                        IconButton(
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          tooltip: 'Regresar',
+                          style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                          icon: const Icon(AppIcons.back, size: 24),
                         ),
-                      ),
-                      const SizedBox(width: 52), // equilibra el botón para que el título quede centrado
-                    ],
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(widget.title, textAlign: TextAlign.center, style: text.titleLarge?.copyWith(color: AppColors.ink), overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                        // Esquina superior derecha: girador negro mientras carga el mapa o las rutas.
+                        SizedBox(width: 52, child: loading ? const Center(child: MapLoader()) : null),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+            if (all && async != null && async.hasError)
+              Center(
+                child: _Notice(
+                  child: MessageView(
+                    icon: AppIcons.mapPin,
+                    message: _errorText(async.error),
+                    actionLabel: 'Reintentar',
+                    onAction: () => ref.invalidate(routesProvider),
+                  ),
+                ),
+              )
+            else if (all && async != null && !async.isLoading && drawable == 0)
+              Center(
+                child: _Notice(
+                  child: MessageView(icon: AppIcons.mapPin, message: 'Aún no hay rutas con recorrido. Aparecerán aquí cuando los dueños las registren.'),
+                ),
+              ),
+            if (selectedRoute != null)
+              Positioned(
+                left: 12,
+                right: 68, // deja libres los botones laterales del mapa
+                bottom: media.padding.bottom + 10 + chipsH + 10,
+                child: _RouteCard(route: selectedRoute, color: RouteInfo.colorAt(routes.indexOf(selectedRoute))),
+              ),
+            if (showChips)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: media.padding.bottom + 10,
+                height: chipsH,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    _RouteChip(label: 'Todas', color: AppColors.ink, selected: _selected == null, onTap: () => setState(() => _selected = null)),
+                    for (var i = 0; i < routes.length; i++)
+                      if (routes[i].hasPath)
+                        _RouteChip(
+                          label: routes[i].name,
+                          color: RouteInfo.colorAt(i),
+                          selected: _selected == routes[i].id,
+                          onTap: () => setState(() => _selected = _selected == routes[i].id ? null : routes[i].id),
+                        ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Mensaje claro según el fallo: el 404 significa que el servidor aún no tiene el listado de rutas.
+String _errorText(Object? e) {
+  if (e is ApiException) {
+    if (e.status == 404) return 'El servidor aún no tiene el listado de rutas (GET /public/routes).';
+    return e.message;
+  }
+  return 'No pudimos cargar las rutas.';
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.symmetric(horizontal: 32),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: context.palette.background, borderRadius: BorderRadius.circular(Dimens.rLg), border: Border.all(color: context.palette.border)),
+        child: child,
+      );
+}
+
+/// Ficha de la ruta elegida: cuántas unidades la hacen y su inicio, paradas y fin.
+class _RouteCard extends StatelessWidget {
+  const _RouteCard({required this.route, required this.color});
+  final RouteInfo route;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final text = Theme.of(context).textTheme;
+    final stops = route.stops;
+    String nameOf(int i, String fallback) => stops[i].name.isEmpty ? fallback : stops[i].name;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(color: p.background, borderRadius: BorderRadius.circular(Dimens.rLg), border: Border.all(color: p.border)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Container(width: 12, height: 12, decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: AppColors.ink, width: 1.5))),
+            const SizedBox(width: 8),
+            Expanded(child: Text(route.name, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            Text('${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}', style: text.bodySmall?.copyWith(color: p.muted)),
+          ]),
+          if (stops.length >= 2) ...[
+            const SizedBox(height: 6),
+            Text('${nameOf(0, 'Inicio')}  →  ${nameOf(stops.length - 1, 'Fin')}', style: text.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (stops.length > 2)
+              Text(
+                '${stops.length - 2} ${stops.length - 2 == 1 ? 'parada' : 'paradas'}: ${[for (var i = 1; i < stops.length - 1; i++) nameOf(i, 'Parada $i')].join(' · ')}',
+                style: text.bodySmall?.copyWith(color: p.muted),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+class _RouteChip extends StatelessWidget {
+  const _RouteChip({required this.label, required this.color, required this.selected, required this.onTap});
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          color: selected ? AppColors.ink : Colors.white,
+          shape: StadiumBorder(side: BorderSide(color: AppColors.ink, width: selected ? 0 : 1.5)),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(width: 12, height: 12, decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: selected ? Colors.white : AppColors.ink, width: 1.5))),
+                  const SizedBox(width: 8),
+                  Text(label, style: text.labelLarge?.copyWith(color: selected ? Colors.white : AppColors.ink)),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

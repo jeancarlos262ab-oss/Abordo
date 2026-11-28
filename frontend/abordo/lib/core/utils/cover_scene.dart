@@ -3,6 +3,8 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../services/weather_service.dart';
+
 /// Fiestas que la portada celebra sola. Solo hay una activa a la vez (la primera que coincida).
 enum Festival {
   navidad('Navidad'),
@@ -155,6 +157,9 @@ class CoverScene {
     required this.moonAlpha,
     required this.moonPhase,
     required this.festivals,
+    this.cloudiness = 0,
+    this.rain = 0,
+    this.storm = false,
   });
 
   final Color skyTop;
@@ -183,6 +188,11 @@ class CoverScene {
   /// Peso (0 … 1) de cada fiesta activa; al cambiar de fiesta una sube y la otra baja.
   final Map<Festival, double> festivals;
 
+  /// Clima: 0 … 1 de nubosidad y de lluvia (ver `Weather`); `storm` agrega relámpagos.
+  final double cloudiness;
+  final double rain;
+  final bool storm;
+
   /// Línea del horizonte (fracción del alto): el sol y la luna se ocultan detrás de ella.
   static const horizon = .68;
 
@@ -196,6 +206,30 @@ class CoverScene {
     final half = 6.08 + .52 * s; // medio día solar en horas
     const noon = 12.55;
     return (noon - half, noon + half);
+  }
+
+  /// Apaga el cielo según la nubosidad y la lluvia: grises, menos sol, nubes densas y luces encendidas.
+  static _Look _applyWeather(_Look l, Weather? w) {
+    if (w == null || (w.cloudiness <= .01 && w.rain <= .01)) return l;
+    final o = w.cloudiness.clamp(0.0, 1.0).toDouble();
+    final r = w.rain.clamp(0.0, 1.0).toDouble();
+    final g = (o * .85 + r * .1).clamp(0.0, 1.0).toDouble(); // cuánto gris se le pone a la ciudad
+    Color gray(Color day, Color night) => Color.lerp(day, night, l.night)!;
+    Color dim(Color c) => Color.lerp(c, const Color(0xFF1C1A1D), .12 * o + .12 * r)!;
+    return _Look(
+      skyTop: Color.lerp(l.skyTop, gray(const Color(0xFF4A4650), const Color(0xFF1A1719)), o * .85)!,
+      skyBottom: Color.lerp(l.skyBottom, gray(const Color(0xFFA7A1A9), const Color(0xFF38312F)), o * .85)!,
+      sun: l.sun,
+      // La ciudad se apaga hacia el gris cuanto más tapado está el sol; con sol y lluvia (o poca nube)
+      // conserva su tono rosado.
+      far: Color.lerp(dim(l.far), gray(const Color(0xFF6F6B73), const Color(0xFF2B282B)), g)!,
+      near: Color.lerp(dim(l.near), gray(const Color(0xFF2A272A), const Color(0xFF141213)), g * .6)!,
+      ground: dim(l.ground),
+      road: dim(l.road),
+      cloud: Color.lerp(l.cloud, gray(const Color(0xCC8E8A93), const Color(0x66555058)), o)!,
+      night: l.night,
+      lit: _mix(l.lit, 1, r * .55 + o * .1).clamp(0.0, 1.0).toDouble(),
+    );
   }
 
   /// Fase de la luna (0 … 1) para la fecha [d].
@@ -231,17 +265,18 @@ class CoverScene {
   }
 
   /// La escena que corresponde al momento [now] (hora local del teléfono).
-  factory CoverScene.at(DateTime now) {
+  factory CoverScene.at(DateTime now, {Weather? weather}) {
     final h = now.hour + now.minute / 60 + now.second / 3600;
     final (sr, ss) = sunTimes(now);
-    final look = _lookAt(h, sr, ss);
+    final look = _applyWeather(_lookAt(h, sr, ss), weather);
+    final o = weather?.cloudiness ?? 0;
 
     // Sol: sale por la izquierda, sube y se pone por la derecha detrás de los edificios.
     final u = (h - sr) / (ss - sr);
     final uc = u.clamp(-.15, 1.15).toDouble();
     final sunX = .28 + .64 * uc;
     final sunY = horizon - math.sin(math.pi * uc) * (horizon - _peak);
-    final sunAlpha = (u > -.12 && u < 1.12) ? 1.0 : 0.0;
+    final sunAlpha = (u > -.12 && u < 1.12) ? 1.0 - o * .95 : 0.0;
 
     // Luna: hace el mismo recorrido durante la noche.
     final len = 24 - (ss - sr);
@@ -249,7 +284,7 @@ class CoverScene {
     final vc = v.clamp(-.15, 1.15).toDouble();
     final moonX = .28 + .64 * vc;
     final moonY = horizon - math.sin(math.pi * vc) * (horizon - _peak);
-    final moonAlpha = ((look.night - .25) / .5).clamp(0.0, 1.0).toDouble();
+    final moonAlpha = ((look.night - .25) / .5).clamp(0.0, 1.0).toDouble() * (1 - o * .85);
 
     final fest = Festival.on(now);
     return CoverScene(
@@ -271,6 +306,9 @@ class CoverScene {
       moonAlpha: moonAlpha,
       moonPhase: moonPhaseOf(now),
       festivals: fest == null ? const {} : {fest: 1.0},
+      cloudiness: o,
+      rain: weather?.rain ?? 0,
+      storm: weather?.storm ?? false,
     );
   }
 
@@ -309,6 +347,9 @@ class CoverScene {
       moonAlpha: d(a.moonAlpha, b.moonAlpha),
       moonPhase: _lerpPhase(a.moonPhase, b.moonPhase, t),
       festivals: fest,
+      cloudiness: d(a.cloudiness, b.cloudiness),
+      rain: d(a.rain, b.rain),
+      storm: t < .5 ? a.storm : b.storm,
     );
   }
 }

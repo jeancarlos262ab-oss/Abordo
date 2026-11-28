@@ -52,6 +52,7 @@ class OwnerUnit {
     required this.code,
     required this.label,
     required this.route,
+    this.routeId,
     required this.fareCents,
     required this.active,
     required this.qrContent,
@@ -62,6 +63,7 @@ class OwnerUnit {
         code: j['code'] as String,
         label: j['label'] as String,
         route: j['route'] as String,
+        routeId: j['routeId'] as int?,
         fareCents: j['fareCents'] as int,
         active: j['active'] as bool,
         qrContent: j['qrContent'] as String,
@@ -71,6 +73,9 @@ class OwnerUnit {
   final String code;
   final String label;
   final String route;
+
+  /// Ruta del mapa a la que está ligada (null si la ruta se escribió a mano).
+  final int? routeId;
   final int fareCents;
   final bool active;
   final String qrContent;

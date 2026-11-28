@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/utils/route_info.dart';
 import '../domain/owner_models.dart';
 
 class OwnerRepository {
@@ -27,15 +28,32 @@ class OwnerRepository {
   // Unidades
   Future<List<OwnerUnit>> units() async => _list(await _api.get('/owner/units'), 'units', OwnerUnit.fromJson);
 
-  Future<void> createUnit({required String label, required String route, required int fareCents}) =>
-      _api.post('/owner/units', body: {'label': label, 'route': route, 'fareCents': fareCents});
+  /// Con [routeId] la unidad se liga a una ruta del mapa (el servidor toma su nombre); con [route] lleva la ruta escrita a mano.
+  Future<void> createUnit({required String label, String? route, int? routeId, required int fareCents}) =>
+      _api.post('/owner/units', body: {'label': label, if (route != null) 'route': route, if (routeId != null) 'routeId': routeId, 'fareCents': fareCents});
 
-  Future<void> updateUnit(int id, {String? label, String? route, int? fareCents, bool? active}) => _api.patch('/owner/units/$id', body: {
+  /// [clearRoute] desliga la unidad de su ruta del mapa (queda con la ruta escrita a mano).
+  Future<void> updateUnit(int id, {String? label, String? route, int? routeId, bool clearRoute = false, int? fareCents, bool? active}) => _api.patch('/owner/units/$id', body: {
         if (label != null) 'label': label,
         if (route != null) 'route': route,
+        if (routeId != null) 'routeId': routeId,
+        if (clearRoute) 'routeId': null,
         if (fareCents != null) 'fareCents': fareCents,
         if (active != null) 'active': active,
       });
+
+  // Rutas con mapa: el dueño marca inicio, paradas y fin.
+  Future<List<RouteInfo>> routes() async => _list(await _api.get('/owner/routes'), 'routes', RouteInfo.fromJson);
+
+  Future<RouteInfo> createRoute({required String name, required List<RouteStop> stops}) async =>
+      RouteInfo.fromJson(await _api.post('/owner/routes', body: {'name': name, 'points': [for (final s in stops) s.toJson()]}));
+
+  Future<RouteInfo> updateRoute(int id, {String? name, List<RouteStop>? stops}) async => RouteInfo.fromJson(await _api.patch('/owner/routes/$id', body: {
+        if (name != null) 'name': name,
+        if (stops != null) 'points': [for (final s in stops) s.toJson()],
+      }));
+
+  Future<void> deleteRoute(int id) => _api.delete('/owner/routes/$id');
 
   // Choferes
   Future<List<DriverItem>> drivers() async => _list(await _api.get('/owner/drivers'), 'drivers', DriverItem.fromJson);

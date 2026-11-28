@@ -2,19 +2,21 @@ import { randomUUID } from "node:crypto";
 import { AppError, notFound } from "../lib/errors.js";
 
 /** Vista pública de un cobro: nada del dueño ni del chofer. */
-export const chargeView = (c, unit) => ({
+export const chargeView = (c, unit, route) => ({
   id: c.id,
   status: c.status,
   amountCents: c.amountCents,
   unitLabel: unit?.label,
   route: unit?.route,
+  routePath: route?.routePath, // el recorrido que dibuja la app tras pagar (si la unidad está ligada a una ruta del mapa)
+  stops: route?.stops,
   qrPayload: c.qrPayload,
   paymentLink: c.payLink,
   expiresAt: c.expiresAt,
   paidAt: c.paidAt,
 });
 
-export function chargeService({ charges, units, shifts, ownerService, passengerService, pey, config }) {
+export function chargeService({ charges, units, routes, shifts, ownerService, passengerService, pey, config }) {
   /** Sincroniza el estado con pey (plan B del webhook) y vence cobros viejos. */
   async function refresh(charge) {
     if (charge.status !== "pending") return charge;
@@ -58,13 +60,14 @@ export function chargeService({ charges, units, shifts, ownerService, passengerS
         id, ownerId: unit.ownerId, unitId: unit.id, shiftId: shift?.id ?? null, driverId: shift?.driverId ?? null,
         amountCents: unit.fareCents, peyRef: r.peyRef, qrPayload: r.qrPayload, payLink: r.payLink, expiresAt, passengerId,
       });
-      return chargeView(saved, unit);
+      return chargeView(saved, unit, unit.routeId ? await routes.findById(unit.routeId) : null);
     },
 
     async getPublic(id) {
       const c = await charges.findById(id);
       if (!c) throw notFound("No encontramos ese cobro.");
-      return chargeView(await refresh(c), await units.findById(c.unitId));
+      const unit = await units.findById(c.unitId);
+      return chargeView(await refresh(c), unit, unit?.routeId ? await routes.findById(unit.routeId) : null);
     },
 
     /** Webhook de pey: idempotente; ignora referencias desconocidas. */

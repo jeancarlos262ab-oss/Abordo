@@ -148,4 +148,22 @@ export const MIGRATIONS = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   `,
+
+  /* 6 · rutas con mapa: el dueño marca el inicio, las paradas y el fin; las unidades se ligan a una ruta */
+  `
+  CREATE TABLE routes (
+    id         INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id   INTEGER NOT NULL REFERENCES users(id),
+    name       TEXT NOT NULL,
+    -- Puntos en orden: [{"lat":19.43,"lng":-99.13,"name":"Zócalo"}, ...]. El primero es el inicio, el último el fin y los de en medio, paradas.
+    points     JSONB NOT NULL,
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX idx_routes_owner ON routes (owner_id);
+  CREATE UNIQUE INDEX uq_routes_owner_name ON routes (owner_id, lower(name)) WHERE active;
+
+  ALTER TABLE units ADD COLUMN route_id INTEGER REFERENCES routes(id);   -- NULL: unidad con ruta escrita a mano (solo texto)
+  CREATE INDEX idx_units_route ON units (route_id) WHERE route_id IS NOT NULL;
+  `,
 ];

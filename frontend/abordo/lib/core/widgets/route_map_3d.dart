@@ -11,6 +11,7 @@ import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../utils/motion.dart';
 import '../utils/route_path.dart';
+import 'route_map.dart' show MapLoader;
 
 /// Mapa vectorial con inclinación 3D (edificios en relieve) que muestra el recorrido de una ruta
 /// con su salida y su destino. Gira despacio solo (se detiene con "Reducir movimiento").
@@ -120,8 +121,7 @@ class _RouteMap3DState extends State<RouteMap3D> {
             zoomGesturesEnabled: widget.interactive,
             gestureRecognizers: widget.interactive ? {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())} : null,
           ),
-          if (!_ready)
-            const Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3))),
+          if (!_ready) const Positioned(right: 14, top: 12, child: MapLoader()),
           if (widget.caption != null)
             Positioned(
               left: 12,

@@ -8,6 +8,14 @@ import { requireVerifiedOwner } from "../middleware/verified.js";
 
 const id = z.object({ id: z.coerce.number().int().positive().max(INT4_MAX) });
 const unitFields = { label: z.string().trim().min(1).max(40), route: z.string().trim().min(1).max(40), fareCents: pesosCents };
+const routeId = z.number().int().positive().max(INT4_MAX);
+// Un punto del mapa (dentro de México, con holgura). Orden: primero = inicio, último = fin, el resto = paradas.
+const point = z.object({
+  lat: z.number().min(14).max(33.5),
+  lng: z.number().min(-119).max(-86),
+  name: z.string().trim().max(60).optional(),
+});
+const routeFields = { name: z.string().trim().min(1).max(40), points: z.array(point).min(2, "Marca al menos el inicio y el fin.").max(60, "Máximo 60 puntos por ruta.") };
 const driverFields = {
   name: z.string().trim().min(2).max(80),
   pin: z.string().regex(/^\d{4,6}$/, "El PIN debe tener de 4 a 6 números"),
@@ -46,12 +54,23 @@ export function ownerRoutes({ ownerService, reportService, config }) {
   r.post("/verification", verifyLimiter, wrap(async (req, res) => res.json(await ownerService.verifyNow(owner(req)))));
 
   r.get("/units", wrap(async (req, res) => res.json({ units: await ownerService.listUnits(owner(req)) })));
-  r.post("/units", verified, validate({ body: z.object({ ...unitFields, fareCents: unitFields.fareCents.default(config.defaultFareCents) }) }), wrap(async (req, res) =>
+  // La unidad se liga a una ruta del mapa (`routeId`, el nombre se toma de ella) o lleva la ruta escrita a mano (`route`).
+  r.post("/units", verified, validate({ body: z.object({ ...unitFields, route: unitFields.route.optional(), routeId: routeId.optional(), fareCents: unitFields.fareCents.default(config.defaultFareCents) }).refine((b) => b.route || b.routeId, "Elige una ruta.") }), wrap(async (req, res) =>
     res.status(201).json(await ownerService.createUnit(owner(req), req.valid.body)),
   ));
-  r.patch("/units/:id", verified, validate({ params: id, body: z.object({ ...unitFields, active: z.boolean() }).partial() }), wrap(async (req, res) =>
+  r.patch("/units/:id", verified, validate({ params: id, body: z.object({ ...unitFields, routeId: routeId.nullable(), active: z.boolean() }).partial() }), wrap(async (req, res) =>
     res.json(await ownerService.updateUnit(owner(req), req.valid.params.id, req.valid.body)),
   ));
+
+  r.get("/routes", wrap(async (req, res) => res.json({ routes: await ownerService.listRoutes(owner(req)) })));
+  r.post("/routes", verified, validate({ body: z.object(routeFields) }), wrap(async (req, res) => res.status(201).json(await ownerService.createRoute(owner(req), req.valid.body))));
+  r.patch("/routes/:id", verified, validate({ params: id, body: z.object(routeFields).partial() }), wrap(async (req, res) =>
+    res.json(await ownerService.updateRoute(owner(req), req.valid.params.id, req.valid.body)),
+  ));
+  r.delete("/routes/:id", verified, validate({ params: id }), wrap(async (req, res) => {
+    await ownerService.deleteRoute(owner(req), req.valid.params.id);
+    res.status(204).end();
+  }));
 
   r.get("/drivers", wrap(async (req, res) => res.json({ drivers: await ownerService.listDrivers(owner(req)) })));
   r.post(

@@ -60,7 +60,8 @@ Todo bajo `/api`. Errores: `{ "error": { "code", "message", "details?" } }` con 
 | Método y ruta | Rol | Descripción |
 |---|---|---|
 | `GET/PUT/DELETE /auth/avatar` (foto de perfil, JPG/PNG/WebP hasta 500 KB, se guarda en la base) · `POST /auth/login` (con `role`: `owner`, `driver` o `passenger`) · `POST /auth/register-owner` · `POST /auth/register-passenger` · `GET /auth/me` | — | Sesión (JWT) |
-| `GET /public/units/:code` | público | Datos de la unidad y precio; `payeeName` = titular que confirmó pey |
+| `GET /public/units/:code` | público | Datos de la unidad y precio; `payeeName` = titular que confirmó pey; `routePath`/`stops` si la unidad está ligada a una ruta del mapa |
+| `GET /public/routes` | público | Rutas con mapa de todos los dueños verificados: `{ routes: [{ id, name, routePath: [[lat,lng],…], stops: [{ name, lat, lng, kind }], units }] }` |
 | `POST /public/units/:code/charges` | público | Genera el cobro CoDi (`payerPhone` opcional para push). Con token de pasajero el cobro queda en su historial y, si no manda `payerPhone`, usa el celular de su cuenta vinculada |
 | `GET /public/charges/:id` | público | Estado del cobro (consulta a pey si sigue pendiente) |
 | `POST /public/charges/:id/report` | público | Reporta la unidad (`reason`: `not_this_route`, `wrong_owner`, `other`). Solo con un cobro **ya pagado** |
@@ -69,6 +70,7 @@ Todo bajo `/api`. Errores: `{ "error": { "code", "message", "details?" } }` con 
 | `GET/PUT /owner/settings` | dueño | CLABE y llaves de pey. Al guardar se verifican solas con pey; la respuesta trae `verification` |
 | `POST /owner/verification` | dueño | Reintenta la verificación ahora (normalmente se reintenta sola) |
 | `GET/POST/PATCH /owner/units` · `GET/POST/PATCH /owner/drivers` | dueño | Administración. Crear/editar exige cuenta verificada (`403 owner_not_verified`) |
+| `GET/POST/PATCH/DELETE /owner/routes` | dueño | Rutas con mapa: `points: [{ lat, lng, name? }]` en orden (primero = inicio, último = fin, el resto paradas; 2–60 puntos dentro de México). Crear/editar exige cuenta verificada. Las unidades se ligan con `routeId` |
 | `GET /owner/reports/summary?date=` · `GET /owner/charges?date=` | dueño | Cuadre e historial (día en hora de México) |
 | `POST /webhooks/pey` | pey | Estatus del cobro; verifica `x-pey-signature` (HMAC-SHA256 del cuerpo) |
 

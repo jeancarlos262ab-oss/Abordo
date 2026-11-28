@@ -7,6 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/utils/route_info.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
@@ -16,6 +17,7 @@ import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'owner_widgets.dart';
+import 'route_editor_page.dart';
 import 'unit_qr_page.dart';
 
 Future<void> _openForm(BuildContext context, {OwnerUnit? unit}) => showFormSheet<void>(
@@ -38,15 +40,77 @@ class UnitsTab extends ConsumerWidget {
         header: (ctx, items) {
           final on = items.where((u) => u.active).length;
           final off = items.length - on;
-          return OwnerListHeader(
-            title: '${items.length} ${items.length == 1 ? 'unidad' : 'unidades'}',
-            subtitle: off == 0
-                ? (on == 1 ? '1 cobrando ahora' : '$on cobrando ahora')
-                : '$on cobrando · $off ${off == 1 ? 'apagada' : 'apagadas'}',
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OwnerListHeader(
+                title: '${items.length} ${items.length == 1 ? 'unidad' : 'unidades'}',
+                subtitle: off == 0
+                    ? (on == 1 ? '1 cobrando ahora' : '$on cobrando ahora')
+                    : '$on cobrando · $off ${off == 1 ? 'apagada' : 'apagadas'}',
+              ),
+              const SizedBox(height: 12),
+              const _RoutesBlock(),
+            ],
           );
         },
         itemBuilder: (ctx, u) => _UnitCard(unit: u),
       );
+}
+
+/// Las rutas del dueño en el mapa: cada una con su inicio, paradas y fin. Aquí se crean y se editan.
+class _RoutesBlock extends ConsumerWidget {
+  const _RoutesBlock();
+
+  Future<void> _edit(BuildContext context, WidgetRef ref, [RouteInfo? route]) async {
+    await Navigator.of(context).push(RouteEditorPage.open(route: route));
+    ref.invalidate(ownerRoutesProvider);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    final muted = context.palette.muted;
+    final routes = ref.watch(ownerRoutesProvider).valueOrNull ?? const <RouteInfo>[];
+    return AppCard(
+      shadow: false,
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Mis rutas', style: text.titleMedium),
+          const SizedBox(height: 2),
+          Text(
+            routes.isEmpty ? 'Marca en el mapa el inicio, las paradas y el fin de tu ruta. Así los pasajeros la ven.' : 'Toca una para ver o cambiar sus paradas.',
+            style: text.bodySmall?.copyWith(color: muted),
+          ),
+          for (final r in routes)
+            InkWell(
+              onTap: () => _edit(context, ref, r),
+              borderRadius: BorderRadius.circular(Dimens.rMd),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(AppIcons.path, size: 18, color: muted),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(r.name, style: text.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Text(
+                      '${r.stops.length} ${r.stops.length == 1 ? 'punto' : 'puntos'} · ${r.units} ${r.units == 1 ? 'unidad' : 'unidades'}',
+                      style: text.bodySmall?.copyWith(color: muted),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(AppIcons.caretRight, size: 18, color: muted),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          AppButton(label: 'Trazar ruta en el mapa', icon: AppIcons.mapPin, kind: ButtonKind.secondary, onPressed: () => _edit(context, ref)),
+        ],
+      ),
+    );
+  }
 }
 
 /// Una unidad como fila abierta: el vehículo con su nombre y ruta, el QR con el número y el precio,
@@ -177,7 +241,13 @@ class _UnitForm extends ConsumerStatefulWidget {
 
 class _UnitFormState extends ConsumerState<_UnitForm> with SubmitMixin<_UnitForm> {
   late final _label = TextEditingController(text: widget.unit?.label);
-  late final _route = TextEditingController(text: widget.unit?.route);
+  late final _route = TextEditingController(text: widget.unit?.routeId == null ? widget.unit?.route : null);
+
+  // Ruta: una del mapa (`_routeId`) o escrita a mano (`_manual`).
+  static const _kManual = -1;
+  static const _kNew = -2;
+  late int? _routeId = widget.unit?.routeId;
+  late bool _manual = widget.unit != null && widget.unit!.routeId == null;
   late final _fare = TextEditingController(text: widget.unit == null ? '12' : (widget.unit!.fareCents / 100).toStringAsFixed(widget.unit!.fareCents % 100 == 0 ? 0 : 2));
   late bool _active = widget.unit?.active ?? true;
 
@@ -194,10 +264,12 @@ class _UnitFormState extends ConsumerState<_UnitForm> with SubmitMixin<_UnitForm
     final fare = Money.parseToCents(_fare.text)!;
     final ok = await submit(() async {
       final u = widget.unit;
+      final route = _manual ? _route.text.trim() : null;
+      final routeId = _manual ? null : _routeId;
       if (u == null) {
-        await repo.createUnit(label: _label.text.trim(), route: _route.text.trim(), fareCents: fare);
+        await repo.createUnit(label: _label.text.trim(), route: route, routeId: routeId, fareCents: fare);
       } else {
-        await repo.updateUnit(u.id, label: _label.text.trim(), route: _route.text.trim(), fareCents: fare, active: _active);
+        await repo.updateUnit(u.id, label: _label.text.trim(), route: route, routeId: routeId, clearRoute: _manual && u.routeId != null, fareCents: fare, active: _active);
       }
     });
     if (ok && mounted) {
@@ -206,15 +278,54 @@ class _UnitFormState extends ConsumerState<_UnitForm> with SubmitMixin<_UnitForm
     }
   }
 
+  Future<void> _pickRoute(int? v) async {
+    if (v == _kNew) {
+      final saved = await Navigator.of(context).push(RouteEditorPage.open());
+      if (saved != null && mounted) setState(() {
+            _routeId = saved.dbId;
+            _manual = false;
+          });
+    } else if (v == _kManual) {
+      setState(() {
+        _manual = true;
+        _routeId = null;
+      });
+    } else {
+      setState(() {
+        _manual = false;
+        _routeId = v;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final routes = ref.watch(ownerRoutesProvider).valueOrNull ?? const <RouteInfo>[];
+    final known = routes.any((r) => r.dbId == _routeId);
     return Form(
       key: formKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LabeledField(label: 'Nombre de la unidad', hint: 'Unidad 14', icon: AppIcons.bus, controller: _label, validator: Validators.notEmpty('el nombre')),
-          LabeledField(label: 'Ruta', hint: 'Ruta 52', icon: AppIcons.path, controller: _route, validator: Validators.notEmpty('la ruta')),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: DropdownButtonFormField<int>(
+              value: _manual ? _kManual : (known ? _routeId : null),
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Ruta', prefixIcon: Icon(AppIcons.path)),
+              hint: const Text('Elige una ruta'),
+              items: [
+                for (final r in routes)
+                  if (r.dbId != null) DropdownMenuItem(value: r.dbId, child: Text(r.name, overflow: TextOverflow.ellipsis)),
+                const DropdownMenuItem(value: _kNew, child: Text('＋ Trazar ruta nueva en el mapa')),
+                const DropdownMenuItem(value: _kManual, child: Text('Escribir el nombre a mano')),
+              ],
+              onChanged: _pickRoute,
+              validator: (v) => (!_manual && !known) ? 'Elige una ruta' : null,
+            ),
+          ),
+          if (_manual) LabeledField(label: 'Nombre de la ruta', hint: 'Ruta 52', icon: AppIcons.path, controller: _route, validator: Validators.notEmpty('la ruta')),
           LabeledField(
             label: 'Precio del pasaje (pesos)',
             icon: AppIcons.dollar,

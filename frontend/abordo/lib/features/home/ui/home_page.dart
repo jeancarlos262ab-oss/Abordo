@@ -131,7 +131,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                         width: double.infinity,
                         height: Dimens.buttonHeight,
                         child: FilledButton.icon(
-                          onPressed: () => _open(context, const RouteMapPage(title: 'Rutas con CoDi')),
+                          onPressed: () => Navigator.of(context).push(RouteMapPage.route(title: 'Rutas con CoDi')),
                           icon: const Icon(AppIcons.mapPin, size: 20),
                           label: const Text('Ver rutas que usan CoDi'),
                           style: FilledButton.styleFrom(

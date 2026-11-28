@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/providers.dart';
 import '../../../core/utils/dates.dart';
+import '../../../core/utils/route_info.dart';
 import '../../../core/utils/polling.dart';
 import '../data/owner_repository.dart';
 import '../domain/owner_models.dart';
@@ -18,6 +19,11 @@ final settingsProvider = FutureProvider<OwnerSettings>((ref) {
 final unitsProvider = FutureProvider<List<OwnerUnit>>((ref) {
   ref.watch(userIdProvider);
   return ref.watch(ownerRepositoryProvider).units();
+});
+/// Rutas con mapa del dueño.
+final ownerRoutesProvider = FutureProvider<List<RouteInfo>>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(ownerRepositoryProvider).routes();
 });
 final driversProvider = FutureProvider<List<DriverItem>>((ref) {
   ref.watch(userIdProvider);

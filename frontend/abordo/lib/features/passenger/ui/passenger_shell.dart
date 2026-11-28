@@ -294,7 +294,7 @@ class _PayTab extends ConsumerWidget {
         InkOutlineButton(
           label: 'Ver rutas que usan CoDi',
           icon: AppIcons.mapPin,
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RouteMapPage(title: 'Rutas con CoDi'))),
+          onPressed: () => Navigator.of(context).push(RouteMapPage.route(title: 'Rutas con CoDi')),
         ),
       ],
     );

@@ -7,9 +7,12 @@ import { phoneMx, validate, wrap } from "../lib/http.js";
 const code = z.object({ code: z.string().regex(/^\d{4,8}$/, "Código de la unidad inválido") });
 
 /** Endpoints del pasajero: no requieren cuenta. */
-export function publicRoutes({ units, ownerService, chargeService, trustService, optionalAuth }) {
+export function publicRoutes({ units, routes, ownerService, chargeService, trustService, optionalAuth }) {
   const r = Router();
   const limiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
+
+  // Todas las rutas que los dueños verificados han trazado (inicio, paradas y fin), para el mapa de la app.
+  r.get("/routes", wrap(async (_req, res) => res.json({ routes: await ownerService.publicRoutes() })));
 
   r.get("/units/:code", validate({ params: code }), wrap(async (req, res) => {
     const u = await units.findByCode(req.valid.params.code);
@@ -18,7 +21,8 @@ export function publicRoutes({ units, ownerService, chargeService, trustService,
     const acceptsPayments = payee.canCharge && !u.suspended;
     // `payeeName`: el titular que confirmó pey (NO el nombre que el dueño escribió). Con él el pasajero puede notar a tiempo
     // que la unidad cobra a nombre de alguien que no es de la ruta.
-    res.json({ code: u.code, label: u.label, route: u.route, fareCents: u.fareCents, acceptsPayments, payeeName: acceptsPayments ? payee.holder : null });
+    const route = u.routeId ? await routes.findById(u.routeId) : null;
+    res.json({ code: u.code, label: u.label, route: u.route, routePath: route?.routePath, stops: route?.stops, fareCents: u.fareCents, acceptsPayments, payeeName: acceptsPayments ? payee.holder : null });
   }));
 
   r.post(
