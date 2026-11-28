@@ -19,7 +19,7 @@ class AbordoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ABORDO',
+      title: 'Abordo',
       debugShowCheckedModeBanner: false,
       // Scroll sin rebote y con degradado en los bordes, en toda la app.
       scrollBehavior: const AppScrollBehavior(),

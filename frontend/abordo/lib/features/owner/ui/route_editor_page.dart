@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -15,7 +16,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/route_info.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/dialogs.dart';
-import '../../../core/widgets/route_map.dart' show MapKind, MapLoader;
+import '../../../core/widgets/route_map.dart' show MapButton, MapKind, MapLoader, pickMapKind;
 import '../state/owner_providers.dart';
 
 /// Pantalla donde el dueño traza su ruta tocando el mapa: el **primer punto es el inicio**, el **último el fin**
@@ -39,7 +40,9 @@ class RouteEditorPage extends ConsumerStatefulWidget {
 class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   static const _maxPoints = 60;
   static const _mexico = LatLng(23.6345, -102.5528);
-  static const _color = '#E63946';
+  /// Mismo color que el recorrido en el mapa del pasajero.
+  static final _color = RouteInfo.hex(AppColors.rose);
+  static const _tilt3d = 60.0;
 
   /// Si la calle más cercana está más lejos que esto, se rechaza el toque (p. ej. en medio del campo o del mar).
   static const _maxSnapMeters = 300.0;
@@ -65,6 +68,8 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   bool _ready = false;
   bool _busy = false;
   bool _located = false;
+  bool _is3d = false; // como en el mapa del pasajero se puede inclinar; empieza plano para marcar con precisión
+  double get _tilt => _is3d ? _tilt3d : 0;
   int _gen = 0;
   Animation<double>? _anim;
 
@@ -268,8 +273,21 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     }
   }
 
-  Future<void> _toggleKind() async {
-    setState(() => _kind = _kind == MapKind.light ? MapKind.satellite : MapKind.light);
+  Future<void> _pickKind() async {
+    final chosen = await pickMapKind(context, _kind);
+    if (chosen != null && chosen != _kind && mounted) setState(() => _kind = chosen);
+  }
+
+  Future<void> _toggle3d() async {
+    setState(() => _is3d = !_is3d);
+    await _map?.animateCamera(CameraUpdate.tiltTo(_tilt));
+  }
+
+  Future<void> _fitRoute() async {
+    final b = _bounds;
+    if (b == null) return;
+    await _map?.animateCamera(CameraUpdate.newLatLngBounds(b, left: 48, top: 120, right: 48, bottom: 48));
+    await _map?.moveCamera(CameraUpdate.tiltTo(_tilt));
   }
 
   // ───────────────────────────── puntos ─────────────────────────────
@@ -347,6 +365,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     final p = context.palette;
     final text = Theme.of(context).textTheme;
     final top = MediaQuery.paddingOf(context).top;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final hint = _stops.isEmpty
         ? 'Toca el mapa para marcar el INICIO. El punto se pega solo a la calle más cercana.'
@@ -356,7 +375,9 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
 
     return Scaffold(
       backgroundColor: p.background,
-      body: Column(
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent),
+        child: Column(
         children: [
           Expanded(
             child: Stack(
@@ -369,79 +390,95 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                     initialCameraPosition: CameraPosition(
                       target: _bounds == null ? (_stops.isEmpty ? _mexico : _ll(_stops.first)) : LatLng((_bounds!.southwest.latitude + _bounds!.northeast.latitude) / 2, (_bounds!.southwest.longitude + _bounds!.northeast.longitude) / 2),
                       zoom: _stops.isEmpty ? 4.5 : 12,
+                      tilt: _tilt,
                     ),
                     onMapCreated: (c) => _map = c,
                     onStyleLoadedCallback: _onStyleLoaded,
                     onMapClick: (_, ll) => _addAt(ll.latitude, ll.longitude),
                     compassEnabled: false,
                     myLocationEnabled: _located,
-                    tiltGesturesEnabled: false,
                     gestureRecognizers: {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())},
                   ),
-                // Barra de arriba: regresar, nombre de la ruta y girador de carga.
+                // Cabecera igual a la del mapa del pasajero: botones sin fondo sobre un degradado suave.
                 Positioned(
                   top: 0,
                   left: 0,
                   right: 0,
                   child: DecoratedBox(
-                    decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [p.background.withOpacity(.95), p.background.withOpacity(0)])),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(4, top + 6, 8, 14),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            tooltip: 'Regresar',
-                            style: IconButton.styleFrom(foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
-                            icon: const Icon(AppIcons.back, size: 24),
-                          ),
-                          Expanded(
-                            child: TextField(
-                              controller: _name,
-                              maxLength: 40,
-                              textCapitalization: TextCapitalization.sentences,
-                              style: text.titleMedium?.copyWith(color: AppColors.ink),
-                              decoration: InputDecoration(
-                                counterText: '',
-                                hintText: 'Nombre de la ruta (Ruta 52)',
-                                filled: true,
-                                fillColor: Colors.white,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: p.border)),
-                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: p.border)),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [p.background.withOpacity(.95), p.background.withOpacity(0)]),
+                    ),
+                    child: SafeArea(
+                      bottom: false,
+                      child: SizedBox(
+                        height: 64,
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 4),
+                            IconButton(
+                              onPressed: () => Navigator.of(context).maybePop(),
+                              tooltip: 'Regresar',
+                              style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                              icon: const Icon(AppIcons.back, size: 24),
+                            ),
+                            Expanded(
+                              child: TextField(
+                                controller: _name,
+                                maxLength: 40,
+                                textCapitalization: TextCapitalization.sentences,
+                                style: text.titleMedium?.copyWith(color: AppColors.ink),
+                                decoration: InputDecoration(
+                                  counterText: '',
+                                  hintText: 'Nombre de la ruta (Ruta 52)',
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: p.border)),
+                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(99), borderSide: BorderSide(color: p.border)),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(width: 36, child: (!_mapOn || !_ready || _working > 0) ? const MapLoader() : null),
-                          if (_editing)
-                            IconButton(
-                              onPressed: _busy ? null : _delete,
-                              tooltip: 'Eliminar ruta',
-                              style: IconButton.styleFrom(foregroundColor: AppColors.ink),
-                              icon: const Icon(AppIcons.trash, size: 22),
-                            ),
-                        ],
+                            if (_editing)
+                              IconButton(
+                                onPressed: _busy ? null : _delete,
+                                tooltip: 'Eliminar ruta',
+                                style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                                icon: const Icon(AppIcons.trash, size: 22),
+                              ),
+                            // Esquina superior derecha: girador negro mientras carga el mapa o se ajustan los puntos a la calle.
+                            SizedBox(width: 52, child: (!_mapOn || !_ready || _working > 0) ? const Center(child: MapLoader()) : null),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-                // Botones laterales del mapa.
+                // Controles laterales: los mismos del mapa del pasajero (más "marcar donde estoy").
                 Positioned(
                   right: 10,
+                  top: top + 64 + 12,
                   bottom: 12,
-                  child: Column(
-                    children: [
-                      _RoundButton(icon: Icons.layers_outlined, label: _kind == MapKind.light ? 'Ver satélite' : 'Ver mapa claro', onTap: _toggleKind),
-                      const SizedBox(height: 8),
-                      _RoundButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: () => _myPosition(addPoint: false)),
-                      const SizedBox(height: 8),
-                      _RoundButton(icon: Icons.add_location_alt_outlined, label: 'Marcar un punto donde estoy', onTap: () => _myPosition(addPoint: true)),
-                      const SizedBox(height: 8),
-                      _RoundButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
-                      const SizedBox(height: 8),
-                      _RoundButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
-                    ],
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MapButton(icon: Icons.layers_outlined, label: 'Vista del mapa', onTap: _pickKind),
+                        const SizedBox(height: 8),
+                        MapButton(label: _is3d ? 'Cambiar a 2D' : 'Cambiar a 3D', active: _is3d, onTap: _toggle3d, text: _is3d ? '3D' : '2D'),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () => _map?.animateCamera(CameraUpdate.bearingTo(0))),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.route_outlined, label: 'Centrar la ruta', onTap: _fitRoute),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: () => _myPosition(addPoint: false)),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.add_location_alt_outlined, label: 'Marcar un punto donde estoy', onTap: () => _myPosition(addPoint: true)),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
+                        const SizedBox(height: 8),
+                        MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -495,29 +532,10 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
-}
-
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.label, required this.onTap, this.active = false});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: Material(
-          color: AppColors.ink,
-          shape: CircleBorder(side: active ? const BorderSide(color: Colors.white, width: 2) : BorderSide.none),
-          child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 44, height: 44, child: Icon(icon, size: 22, color: Colors.white))),
-        ),
-      );
 }
 
 class _MiniAction extends StatelessWidget {
@@ -567,7 +585,7 @@ class _PointRow extends StatelessWidget {
               height: 28,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: isEnd ? const Color(0xFFE63946) : (special ? AppColors.ink : Colors.white),
+                color: isEnd ? AppColors.rose : (special ? AppColors.ink : Colors.white),
                 shape: BoxShape.circle,
                 border: Border.all(color: AppColors.ink, width: 2),
               ),

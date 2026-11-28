@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/network_activity.dart';
 import '../../../core/providers.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/utils/route_info.dart';
@@ -42,6 +46,22 @@ final summaryProvider = StreamProvider.autoDispose<DaySummary>((ref) {
   final repo = ref.watch(ownerRepositoryProvider);
   final day = ref.watch(selectedDayProvider);
   return poll(AppConfig.ownerPanelPoll, () => repo.summary(day), until: (_) => day != AppDates.todayKey());
+});
+
+/// Choferes en turno AHORA. Se consulta cada [AppConfig.ownerLivePoll] mientras alguna pantalla del dueño lo use
+/// (Hoy, Unidades o Choferes); al salir de ellas se detiene solo. Un fallo de red aislado no borra lo que ya se ve.
+final liveProvider = StreamProvider.autoDispose<LiveBoard>((ref) async* {
+  ref.watch(userIdProvider);
+  final repo = ref.watch(ownerRepositoryProvider);
+  while (true) {
+    try {
+      yield await NetworkActivity.silent(repo.live);
+    } on ApiException catch (e) {
+      if (e.isAuth) rethrow; // sesión vencida: la app ya lleva al inicio de sesión
+      // Sin señal un momento: se conserva lo último que se vio y se reintenta en el siguiente ciclo.
+    }
+    await Future<void>.delayed(AppConfig.ownerLivePoll);
+  }
 });
 
 final historyProvider = FutureProvider.family<History, String>((ref, day) {

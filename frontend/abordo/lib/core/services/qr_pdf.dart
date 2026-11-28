@@ -1,126 +1,191 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../features/owner/domain/owner_models.dart';
 import '../utils/money.dart';
+import '../widgets/logo.dart' show logoAsset, logoTint;
 
 /// Arma el PDF con el QR de una unidad (hoja carta, listo para imprimir y pegar) y abre el
 /// diálogo del sistema para imprimirlo, guardarlo o compartirlo.
 ///
+/// Mismo diseño que la app: toda la hoja en rosa Inter Miami, tarjetas blancas, tinta negra y
+/// tipografía Plus Jakarta Sans / Red Hat Display (si no hay internet usa la letra base del PDF).
+///
 /// Requiere en pubspec.yaml: `pdf` y `printing`.
 abstract final class QrPdf {
   static const _ink = PdfColor.fromInt(0xFF161314);
-  static const _pink = PdfColor.fromInt(0xFFF7B5CD);
-  static const _pinkDeep = PdfColor.fromInt(0xFFE97FA7);
-  static const _grey = PdfColor.fromInt(0xFF655E61);
-  static const _line = PdfColor.fromInt(0xFFE7E2E4);
+  static const _graphite = PdfColor.fromInt(0xFF3A3536);
+  static const _rose = PdfColor.fromInt(0xFFF7B5CD);
+  static const _roseLight = PdfColor.fromInt(0xFFFBD3E2);
+  static const _edge = PdfColor.fromInt(0x52161314); // tinta al 32 %, como los bordes de la app
 
-  static Future<void> printOrSave(OwnerUnit unit) async {
-    final bytes = await build(unit);
-    await Printing.layoutPdf(name: 'QR ${unit.label}.pdf', onLayout: (_) async => bytes);
+  /// El PNG del logo teñido de rosa oscuro (mismo filtro que en la app), listo para el PDF.
+  static Future<Uint8List> _tintedLogoPng() async {
+    final data = await rootBundle.load(logoAsset);
+    final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+    final img = (await codec.getNextFrame()).image;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawImage(img, ui.Offset.zero, ui.Paint()..colorFilter = const ui.ColorFilter.mode(logoTint, ui.BlendMode.srcIn));
+    final out = await recorder.endRecording().toImage(img.width, img.height);
+    final bytes = await out.toByteData(format: ui.ImageByteFormat.png);
+    return bytes!.buffer.asUint8List();
   }
 
-  static Future<Uint8List> build(OwnerUnit unit) async {
+  static Future<void> printOrSave(OwnerUnit unit) async {
+    // Se arma con el tamaño de hoja que elija quien imprime (carta, A4…).
+    await Printing.layoutPdf(name: 'QR ${unit.label}.pdf', onLayout: (format) => build(unit, format: format));
+  }
+
+  static Future<Uint8List> build(OwnerUnit unit, {PdfPageFormat format = PdfPageFormat.letter}) async {
     final doc = pw.Document(title: 'QR ${unit.label}', author: 'ABORDO');
 
+    // Tipografías de la app; sin conexión se usan las del PDF (sin acentos).
+    pw.Font? regular, bold, extra, logo;
+    try {
+      regular = await PdfGoogleFonts.plusJakartaSansMedium();
+      bold = await PdfGoogleFonts.plusJakartaSansBold();
+      extra = await PdfGoogleFonts.plusJakartaSansExtraBold();
+      logo = await PdfGoogleFonts.redHatDisplayBlack();
+    } catch (_) {
+      regular = bold = extra = logo = null;
+    }
+    // Logo de la app (PNG); si no está, se escribe ABORDO.
+    pw.MemoryImage? logoImage;
+    try {
+      logoImage = pw.MemoryImage(await _tintedLogoPng());
+    } catch (_) {
+      logoImage = null;
+    }
+    final accents = regular != null;
+    String t(String s) => accents
+        ? s
+        : s
+            .replaceAll('á', 'a')
+            .replaceAll('é', 'e')
+            .replaceAll('í', 'i')
+            .replaceAll('ó', 'o')
+            .replaceAll('ú', 'u')
+            .replaceAll('Ú', 'U')
+            .replaceAll('ñ', 'n');
+
+    // Todo se mide con [z]: el diseño crece o se encoge según la hoja y el espacio sobrante se reparte.
+    final k = (format.width / 612) < (format.height / 800) ? format.width / 612 : format.height / 800;
+    double z(double v) => v * k;
+
+    pw.TextStyle style(double size, {pw.Font? font, PdfColor color = _ink, double spacing = 0, bool isBold = false}) => pw.TextStyle(
+          font: font ?? (isBold ? (bold ?? pw.Font.helveticaBold()) : (regular ?? pw.Font.helvetica())),
+          fontSize: z(size),
+          color: color,
+          letterSpacing: z(spacing),
+        );
+
+    pw.Widget card({required pw.Widget child, pw.EdgeInsets? padding, double radius = 24, PdfColor color = PdfColors.white}) => pw.Container(
+          padding: padding ?? pw.EdgeInsets.all(z(18)),
+          decoration: pw.BoxDecoration(color: color, borderRadius: pw.BorderRadius.circular(z(radius)), border: pw.Border.all(color: _edge, width: 1)),
+          child: child,
+        );
+
+    // Margen lateral de los bloques; el número de la unidad va de borde a borde, sin él.
+    pw.Widget side(pw.Widget child) => pw.Padding(padding: pw.EdgeInsets.symmetric(horizontal: z(44)), child: child);
+
     pw.Widget step(String n, String label) => pw.Expanded(
-          child: pw.Column(children: [
-            pw.Container(
-              width: 34,
-              height: 34,
-              alignment: pw.Alignment.center,
-              decoration: const pw.BoxDecoration(color: _pink, shape: pw.BoxShape.circle),
-              child: pw.Text(n, style: pw.TextStyle(color: _ink, fontSize: 16, fontWeight: pw.FontWeight.bold)),
-            ),
-            pw.SizedBox(height: 8),
-            pw.Text(label, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: _ink)),
-          ]),
+          child: card(
+            radius: 20,
+            padding: pw.EdgeInsets.symmetric(horizontal: z(10), vertical: z(14)),
+            child: pw.Column(children: [
+              pw.Container(
+                width: z(34),
+                height: z(34),
+                alignment: pw.Alignment.center,
+                decoration: const pw.BoxDecoration(color: _ink, shape: pw.BoxShape.circle),
+                child: pw.Text(n, style: style(16, color: PdfColors.white, font: extra ?? pw.Font.helveticaBold())),
+              ),
+              pw.SizedBox(height: z(8)),
+              pw.Text(t(label), style: style(16, isBold: true)),
+            ]),
+          ),
         );
 
     doc.addPage(
       pw.Page(
-        pageFormat: PdfPageFormat.letter,
-        margin: const pw.EdgeInsets.all(40),
+        pageTheme: pw.PageTheme(
+          pageFormat: format,
+          margin: pw.EdgeInsets.zero,
+          // Fondo rosa en toda la hoja, sea del tamaño que sea (sin franjas blancas).
+          buildBackground: (_) => pw.FullPage(ignoreMargins: true, child: pw.Container(color: _rose)),
+        ),
         build: (_) => pw.Container(
-          decoration: pw.BoxDecoration(
-            borderRadius: pw.BorderRadius.circular(28),
-            border: pw.Border.all(color: _ink, width: 3),
-          ),
-          child: pw.ClipRRect(
-            horizontalRadius: 25,
-            verticalRadius: 25,
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.stretch,
-              children: [
-                // Cabecera.
-                pw.Container(
-                  color: _ink,
-                  padding: const pw.EdgeInsets.fromLTRB(30, 28, 30, 26),
-                  child: pw.Column(children: [
-                    pw.Text('ABORDO', style: pw.TextStyle(color: PdfColors.white, fontSize: 22, fontWeight: pw.FontWeight.bold, letterSpacing: 5)),
-                    pw.SizedBox(height: 14),
-                    pw.Text('Paga tu pasaje con CoDi', style: pw.TextStyle(color: _pink, fontSize: 34, fontWeight: pw.FontWeight.bold)),
-                    pw.SizedBox(height: 4),
-                    pw.Text('Sin cambio. Sin comisión. En segundos.', style: const pw.TextStyle(color: PdfColors.white, fontSize: 15)),
-                  ]),
-                ),
-                pw.SizedBox(height: 26),
-                // QR.
-                pw.Center(
-                  child: pw.Container(
-                    padding: const pw.EdgeInsets.all(18),
-                    decoration: pw.BoxDecoration(
-                      color: PdfColors.white,
-                      borderRadius: pw.BorderRadius.circular(20),
-                      border: pw.Border.all(color: _pinkDeep, width: 4),
-                    ),
-                    child: pw.BarcodeWidget(
-                      barcode: pw.Barcode.qrCode(),
-                      data: unit.qrContent,
-                      width: 290,
-                      height: 290,
-                      color: _ink,
-                    ),
+          width: double.infinity,
+          height: double.infinity,
+          padding: pw.EdgeInsets.symmetric(vertical: z(40)),
+          // spaceBetween: la marca arriba, el pie abajo y el resto repartido con el mismo aire entre bloques.
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              // 1. Marca y mensaje.
+              side(pw.Column(children: [
+                logoImage != null
+                    ? pw.Image(logoImage, height: z(40), fit: pw.BoxFit.contain)
+                    : pw.Text('ABORDO', style: style(24, font: logo ?? pw.Font.helveticaBold(), spacing: 7)),
+                pw.SizedBox(height: z(14)),
+                pw.Text(t('Paga tu pasaje con CoDi'), style: style(36, font: extra ?? pw.Font.helveticaBold(), spacing: -0.5)),
+                pw.SizedBox(height: z(4)),
+                pw.Text(t('Sin cambio, sin comisión, en segundos'), style: style(16, color: _graphite)),
+              ])),
+              // 2. QR en tarjeta blanca (negro sobre blanco: lo que mejor leen las cámaras).
+              side(pw.Center(
+                child: card(
+                  radius: 28,
+                  padding: pw.EdgeInsets.all(z(22)),
+                  child: pw.BarcodeWidget(
+                    barcode: pw.Barcode.qrCode(),
+                    data: unit.qrContent,
+                    width: z(230),
+                    height: z(230),
+                    color: _ink,
                   ),
                 ),
-                pw.SizedBox(height: 22),
-                pw.Center(child: pw.Text(unit.label, style: pw.TextStyle(fontSize: 30, fontWeight: pw.FontWeight.bold, color: _ink))),
-                pw.SizedBox(height: 2),
-                pw.Center(child: pw.Text('${unit.route}  -  Pasaje ${Money.format(unit.fareCents)}', style: const pw.TextStyle(fontSize: 18, color: _grey))),
-                pw.SizedBox(height: 18),
-                // Número para quien no pueda escanear.
-                pw.Center(
-                  child: pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(horizontal: 26, vertical: 12),
-                    decoration: pw.BoxDecoration(color: PdfColor.fromInt(0xFFF6F3F4), borderRadius: pw.BorderRadius.circular(40), border: pw.Border.all(color: _line)),
-                    child: pw.Column(children: [
-                      pw.Text('NUMERO DE LA UNIDAD', style: pw.TextStyle(fontSize: 11, color: _grey, letterSpacing: 2, fontWeight: pw.FontWeight.bold)),
-                      pw.SizedBox(height: 2),
-                      pw.Text(unit.spacedCode, style: pw.TextStyle(fontSize: 34, fontWeight: pw.FontWeight.bold, color: _ink, letterSpacing: 5)),
-                    ]),
-                  ),
-                ),
-                pw.Spacer(),
-                // Pasos.
-                pw.Padding(
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 30),
-                  child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-                    step('1', 'Escanea'),
-                    step('2', 'Confirma'),
-                    step('3', 'Paga'),
+              )),
+              // 3. Unidad y precio.
+              side(pw.Column(children: [
+                pw.Text(t(unit.label), style: style(30, font: extra ?? pw.Font.helveticaBold())),
+                pw.SizedBox(height: z(2)),
+                pw.RichText(
+                  text: pw.TextSpan(children: [
+                    pw.TextSpan(text: 'Pasaje  ', style: style(22, color: _graphite, isBold: true)),
+                    pw.TextSpan(text: Money.format(unit.fareCents), style: style(48, font: extra ?? pw.Font.helveticaBold())),
                   ]),
                 ),
-                pw.SizedBox(height: 22),
-                pw.Container(
-                  color: _pink,
-                  padding: const pw.EdgeInsets.symmetric(vertical: 14),
-                  child: pw.Center(child: pw.Text('Abre la camara de tu celular y apunta al codigo', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: _ink))),
-                ),
-              ],
-            ),
+              ])),
+              // 4. Número para quien no pueda escanear.
+              pw.Container(
+                width: double.infinity,
+                color: PdfColors.white,
+                padding: pw.EdgeInsets.symmetric(vertical: z(14)),
+                child: pw.Column(children: [
+                  pw.Text(t('NÚMERO DE LA UNIDAD'), style: style(11, color: _graphite, isBold: true, spacing: 2)),
+                  pw.SizedBox(height: z(2)),
+                  pw.Text(unit.spacedCode, style: style(34, font: extra ?? pw.Font.helveticaBold(), spacing: 5)),
+                ]),
+              ),
+              // 5. Pasos.
+              side(pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                step('1', 'Escanea'),
+                pw.SizedBox(width: z(12)),
+                step('2', 'Confirma'),
+                pw.SizedBox(width: z(12)),
+                step('3', 'Paga'),
+              ])),
+              // 6. Pie: solo texto, sin fondo.
+              side(pw.Text(t('Abre la cámara en la app y apunta al código'), textAlign: pw.TextAlign.center, style: style(16, isBold: true))),
+            ],
           ),
         ),
       ),

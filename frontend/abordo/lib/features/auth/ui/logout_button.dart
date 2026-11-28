@@ -26,7 +26,8 @@ class LogoutAction extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => IconButton(
         onPressed: () => confirmLogout(context, ref),
         tooltip: 'Salir',
-        iconSize: 26,
+        iconSize: 28,
+        style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         icon: const Icon(AppIcons.signOut),
       );

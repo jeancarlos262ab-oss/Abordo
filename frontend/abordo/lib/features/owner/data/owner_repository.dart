@@ -75,6 +75,9 @@ class OwnerRepository {
         if (active != null) 'active': active,
       });
 
+  // En vivo: choferes con turno abierto.
+  Future<LiveBoard> live() async => LiveBoard.fromJson(await _api.get('/owner/live'));
+
   // Reportes
   Future<DaySummary> summary(String date) async => DaySummary.fromJson(await _api.get('/owner/reports/summary', query: {'date': date}));
 

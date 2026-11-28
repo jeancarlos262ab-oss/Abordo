@@ -16,6 +16,7 @@ import '../../../core/widgets/state_views.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'history_page.dart';
+import 'live_board.dart';
 import 'owner_widgets.dart';
 
 String _count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
@@ -33,16 +34,30 @@ class TodayTab extends ConsumerWidget {
     final summary = ref.watch(summaryProvider);
     final isToday = day == AppDates.todayKey();
 
+    // Entra un cobro nuevo: se actualiza la cifra del día al instante, sin esperar al siguiente ciclo.
+    ref.listen<AsyncValue<LiveBoard>>(liveProvider, (prev, next) {
+      final before = prev?.valueOrNull?.count;
+      final after = next.valueOrNull?.count;
+      if (isToday && before != null && after != null && before != after) ref.invalidate(summaryProvider);
+    });
+
     return RefreshIndicator(
       color: AppColors.rose,
       backgroundColor: context.panelColor,
-      onRefresh: () async => ref.invalidate(summaryProvider),
+      onRefresh: () async {
+        ref.invalidate(summaryProvider);
+        ref.invalidate(liveProvider);
+      },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(Dimens.pagePadding, 0, Dimens.pagePadding, 32),
         children: [
           _DayPicker(day: day, isToday: isToday),
           const SizedBox(height: 14),
+          if (isToday) ...[
+            const LiveSection(),
+            const SizedBox(height: 26),
+          ],
           OwnerAsync<DaySummary>(
             value: summary,
             onRetry: () => ref.invalidate(summaryProvider),
@@ -82,14 +97,14 @@ class _DayPicker extends ConsumerWidget {
           tooltip: tooltip,
           onPressed: onTap,
           style: IconButton.styleFrom(
-            backgroundColor: AppColors.ink,
-            foregroundColor: Colors.white,
-            disabledBackgroundColor: AppColors.ink.withOpacity(.3),
-            disabledForegroundColor: Colors.white60,
+            backgroundColor: Colors.transparent,
+            foregroundColor: AppColors.ink,
+            disabledBackgroundColor: Colors.transparent,
+            disabledForegroundColor: AppColors.ink.withOpacity(.3),
             fixedSize: const Size.square(Dimens.minTap),
             shape: const CircleBorder(),
           ),
-          icon: Icon(icon, size: 22),
+          icon: Icon(icon, size: 26),
         );
 
     return Row(
@@ -255,14 +270,14 @@ class _CalendarSheetState extends State<_CalendarSheet> {
           tooltip: tip,
           onPressed: onTap,
           style: IconButton.styleFrom(
-            backgroundColor: AppColors.ink,
-            foregroundColor: Colors.white,
-            disabledBackgroundColor: AppColors.ink.withOpacity(.3),
-            disabledForegroundColor: Colors.white60,
-            fixedSize: const Size.square(36),
+            backgroundColor: Colors.transparent,
+            foregroundColor: AppColors.ink,
+            disabledBackgroundColor: Colors.transparent,
+            disabledForegroundColor: AppColors.ink.withOpacity(.3),
+            fixedSize: const Size.square(40),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Dimens.rSm)),
           ),
-          icon: Icon(icon, size: 18),
+          icon: Icon(icon, size: 24),
         );
 
     Widget chip(String label, DateTime day) {

@@ -16,6 +16,7 @@ import '../../../core/widgets/labeled_field.dart';
 import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
+import 'live_board.dart';
 import 'owner_widgets.dart';
 import 'route_access.dart';
 import 'unit_qr_page.dart';
@@ -30,7 +31,10 @@ class UnitsTab extends ConsumerWidget {
   const UnitsTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => OwnerList<OwnerUnit>(
+  Widget build(BuildContext context, WidgetRef ref) {
+    // En vivo: qué unidades ya llevan chofer manejando y cobrando (se actualiza solo cada pocos segundos).
+    final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
+    return OwnerList<OwnerUnit>(
         value: ref.watch(unitsProvider),
         onRefresh: () async => ref.invalidate(unitsProvider),
         emptyIcon: AppIcons.busOutlined,
@@ -40,22 +44,27 @@ class UnitsTab extends ConsumerWidget {
         header: (ctx, items) {
           final on = items.where((u) => u.active).length;
           final off = items.length - on;
+          final running = items.where((u) => u.active && live.byUnit(u.id) != null).length;
+          final free = on - running;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               OwnerListHeader(
                 title: '${items.length} ${items.length == 1 ? 'unidad' : 'unidades'}',
-                subtitle: off == 0
-                    ? (on == 1 ? '1 cobrando ahora' : '$on cobrando ahora')
-                    : '$on cobrando · $off ${off == 1 ? 'apagada' : 'apagadas'}',
+                subtitle: [
+                  running == 0 ? 'Ninguna en ruta' : (running == 1 ? '1 en ruta ahora' : '$running en ruta ahora'),
+                  if (free > 0) '$free ${free == 1 ? 'libre' : 'libres'}',
+                  if (off > 0) '$off ${off == 1 ? 'apagada' : 'apagadas'}',
+                ].join(' · '),
               ),
               const SizedBox(height: 12),
               const _RoutesBlock(),
             ],
           );
         },
-        itemBuilder: (ctx, u) => _UnitCard(unit: u),
+        itemBuilder: (ctx, u) => _UnitCard(unit: u, shift: live.byUnit(u.id)),
       );
+  }
 }
 
 /// Las rutas del dueño en el mapa: cada una con su inicio, paradas y fin. Aquí se crean y se editan.
@@ -116,8 +125,11 @@ class _RoutesBlock extends ConsumerWidget {
 /// Una unidad como fila abierta: el vehículo con su nombre y ruta, el QR con el número y el precio,
 /// y tres acciones rápidas (imprimir, ver QR, editar). Todo directo sobre el fondo.
 class _UnitCard extends StatefulWidget {
-  const _UnitCard({required this.unit});
+  const _UnitCard({required this.unit, this.shift});
   final OwnerUnit unit;
+
+  /// Turno abierto de esta unidad (null: nadie la está manejando ahora).
+  final LiveShift? shift;
 
   @override
   State<_UnitCard> createState() => _UnitCardState();
@@ -144,7 +156,7 @@ class _UnitCardState extends State<_UnitCard> {
     final muted = context.palette.muted;
     return Semantics(
       container: true,
-      label: '${unit.label}, ${unit.route}, pasaje de ${Money.spoken(unit.fareCents)}, ${unit.active ? 'cobrando' : 'apagada'}',
+      label: '${unit.label}, ${unit.route}, pasaje de ${Money.spoken(unit.fareCents)}, ${!unit.active ? 'apagada' : (widget.shift == null ? 'libre' : 'en ruta con ${widget.shift!.driverName}, lleva ${Money.spoken(widget.shift!.amountCents)}')}',
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 18),
         child: Column(
@@ -157,7 +169,7 @@ class _UnitCardState extends State<_UnitCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      StateTag(label: unit.active ? 'Cobrando' : 'Apagada', on: unit.active),
+                      StateTag(label: !unit.active ? 'Apagada' : (widget.shift == null ? 'Libre' : liveTagForUnit(widget.shift)), on: unit.active && widget.shift != null),
                       const SizedBox(height: 8),
                       Text(unit.label, style: text.headlineSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
@@ -168,6 +180,13 @@ class _UnitCardState extends State<_UnitCard> {
                           Expanded(child: Text(unit.route, style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
                         ],
                       ),
+                      if (widget.shift != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Lleva ${Money.format(widget.shift!.amountCents)} · ${widget.shift!.count} ${widget.shift!.count == 1 ? 'pasajero' : 'pasajeros'}',
+                          style: text.labelLarge,
+                        ),
+                      ],
                     ],
                   ),
                 ),

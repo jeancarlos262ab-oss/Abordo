@@ -7,6 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/validators.dart';
+import '../../../core/widgets/logo.dart' show tintedLogo;
 import '../../../core/widgets/mascot.dart';
 import '../domain/session.dart';
 import '../state/session_controller.dart';
@@ -97,7 +98,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   key: ValueKey(_showLogin),
                                   TextSpan(children: [
                                     TextSpan(text: title, style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8)),
-                                    if (_showLogin) TextSpan(text: 'ABORDO', style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8, color: AppColors.ink)),
+                                    if (_showLogin)
+                                      WidgetSpan(
+                                        alignment: PlaceholderAlignment.middle,
+                                        child: tintedLogo(
+                                          height: 34,
+                                          fallback: Text('ABORDO', style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8, color: AppColors.ink)),
+                                        ),
+                                      ),
                                   ]),
                                 ),
                               ),

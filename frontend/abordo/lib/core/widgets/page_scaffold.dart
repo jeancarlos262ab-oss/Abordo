@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import 'brand_hero.dart';
 
@@ -88,7 +89,15 @@ class PageScaffold extends StatelessWidget {
           : AppBar(
               title: title == null ? null : Text(title!),
               actions: actions,
-              automaticallyImplyLeading: showBack,
+              automaticallyImplyLeading: false,
+              leading: showBack && Navigator.of(context).canPop()
+                  ? IconButton(
+                      tooltip: 'Regresar',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface),
+                      icon: const Icon(AppIcons.back, size: 24),
+                    )
+                  : null,
             ),
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: isDark && !hasHero ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark, // la cabecera es rosa claro: iconos oscuros

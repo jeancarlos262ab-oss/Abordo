@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../network/network_activity.dart';
+import 'big_loader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -13,9 +15,12 @@ import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../network/api_exception.dart';
 import '../services/road_router.dart';
+import '../state/live_buses_provider.dart';
 import '../state/routes_provider.dart';
+import '../utils/live_bus.dart';
 import '../utils/route_info.dart';
 import '../utils/route_path.dart';
+import 'bus_layer.dart';
 import 'dialogs.dart';
 import 'state_views.dart';
 
@@ -55,6 +60,8 @@ class RouteMap extends StatefulWidget {
     this.showLoader = true,
     this.loaderTop = 12,
     this.onReady,
+    this.buses = const [],
+    this.followBusId,
   });
 
   /// Recorrido suelto a dibujar. Null = no se dibuja nada (sin rutas de ejemplo).
@@ -72,6 +79,12 @@ class RouteMap extends StatefulWidget {
   /// Gira negro en la esquina superior derecha mientras el mapa carga.
   final bool showLoader;
   final double loaderTop;
+
+  /// Buses en vivo a dibujar en 3D (se deslizan suave entre una posición y la siguiente).
+  final List<LiveBus> buses;
+
+  /// Bus que la cámara sigue (y gira con él al dar vueltas). Null = cámara libre.
+  final String? followBusId;
 
   /// Se llama una vez cuando el mapa terminó de cargar.
   final VoidCallback? onReady;
@@ -107,6 +120,45 @@ class _RouteMapState extends State<RouteMap> {
   bool _is3d = true;
   bool _located = false;
   int _gen = 0; // evita que dos redibujados seguidos se mezclen
+  final _bus = BusLayer();
+  String? _followId;
+
+  @override
+  void initState() {
+    super.initState();
+    _followId = widget.followBusId;
+    _bus.onFrame = _onBusFrame;
+  }
+
+  @override
+  void dispose() {
+    _bus.dispose();
+    super.dispose();
+  }
+
+  /// La cámara va pegada al bus seguido (y gira para que el frente del bus apunte hacia arriba).
+  void _onBusFrame(String id, double lat, double lng, double heading) {
+    if (_followId != id) return;
+    final cam = _map?.cameraPosition;
+    _map?.moveCamera(CameraUpdate.newCameraPosition(
+      CameraPosition(target: LatLng(lat, lng), zoom: cam?.zoom ?? 16.5, bearing: heading, tilt: cam?.tilt ?? _tilt),
+    ));
+  }
+
+  void _startFollow() {
+    final z = _map?.cameraPosition?.zoom ?? 0;
+    if (z < 16) _map?.animateCamera(CameraUpdate.zoomTo(16.5));
+  }
+
+  void _toggleFollow() {
+    if (_followId != null) {
+      setState(() => _followId = null);
+      return;
+    }
+    if (widget.buses.isEmpty) return;
+    setState(() => _followId = widget.followBusId ?? widget.buses.first.id);
+    _startFollow();
+  }
 
   static const _tilt3d = 60.0;
   double get _tilt => _is3d ? _tilt3d : 0;
@@ -154,7 +206,7 @@ class _RouteMapState extends State<RouteMap> {
 
   LatLng get _center {
     final b = _bounds;
-    if (b == null) return _mexico;
+    if (b == null) return widget.buses.isEmpty ? _mexico : LatLng(widget.buses.first.lat, widget.buses.first.lng);
     return LatLng((b.southwest.latitude + b.northeast.latitude) / 2, (b.southwest.longitude + b.northeast.longitude) / 2);
   }
 
@@ -220,6 +272,8 @@ class _RouteMapState extends State<RouteMap> {
   Future<void> _onStyleLoaded() async {
     _styleLoaded = true;
     await _draw();
+    final c = _map;
+    if (c != null && mounted) await _bus.attach(c, widget.buses);
     if (mounted && !_ready) {
       setState(() => _ready = true);
       widget.onReady?.call();
@@ -230,16 +284,25 @@ class _RouteMapState extends State<RouteMap> {
   @override
   void didUpdateWidget(RouteMap old) {
     super.didUpdateWidget(old);
+    if (widget.followBusId != old.followBusId) {
+      _followId = widget.followBusId;
+      if (_followId != null) _startFollow();
+    }
     if (!_styleLoaded) return;
+    _bus.update(widget.buses);
     if (!identical(old.routes, widget.routes) || old.selectedId != widget.selectedId || old.path != widget.path || !_sameStops(old.stops, widget.stops)) {
       _draw();
-      _fit();
+      if (_followId == null) _fit();
     }
   }
 
   Future<void> _fit({bool animate = true}) async {
     final b = _bounds;
-    if (b == null) return; // sin rutas se queda la vista general
+    if (b == null) {
+      // Sin rutas dibujadas: si hay buses, se encuadra el primero; si no, se queda la vista general.
+      if (widget.buses.isNotEmpty) await _map?.moveCamera(CameraUpdate.newLatLngZoom(LatLng(widget.buses.first.lat, widget.buses.first.lng), 15));
+      return;
+    }
     final u = CameraUpdate.newLatLngBounds(b, left: 48, top: 56, right: 48, bottom: 48);
     if (animate) {
       await _map?.animateCamera(u);
@@ -271,18 +334,7 @@ class _RouteMapState extends State<RouteMap> {
   }
 
   Future<void> _pickKind() async {
-    final chosen = await showFormSheet<MapKind>(
-      context,
-      title: 'Vista del mapa',
-      builder: (ctx) => Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          for (final k in MapKind.values)
-            _KindTile(kind: k, selected: k == _kind, onTap: () => Navigator.of(ctx).pop(k)),
-        ],
-      ),
-    );
+    final chosen = await pickMapKind(context, _kind);
     if (chosen != null && chosen != _kind && mounted) setState(() => _kind = chosen);
   }
 
@@ -292,9 +344,13 @@ class _RouteMapState extends State<RouteMap> {
     final text = Theme.of(context).textTheme;
     final map = MapLibreMap(
       styleString: _kind.style,
-      initialCameraPosition: CameraPosition(target: _center, zoom: _bounds == null ? 4.5 : 12, tilt: _tilt),
+      initialCameraPosition: CameraPosition(target: _center, zoom: _bounds == null ? (widget.buses.isEmpty ? 4.5 : 15) : 12, tilt: _tilt),
       onMapCreated: (c) => _map = c,
       onStyleLoadedCallback: _onStyleLoaded,
+      onCameraIdle: () {
+        final z = _map?.cameraPosition?.zoom;
+        if (z != null) _bus.setZoom(z);
+      },
       compassEnabled: false, // la brújula está entre los botones laterales
       myLocationEnabled: _located,
       rotateGesturesEnabled: widget.interactive,
@@ -340,19 +396,30 @@ class _RouteMapState extends State<RouteMap> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _MapButton(icon: Icons.layers_outlined, label: 'Vista del mapa', onTap: _pickKind),
+                    MapButton(icon: Icons.layers_outlined, label: 'Vista del mapa', onTap: _pickKind),
                     const SizedBox(height: 8),
-                    _MapButton(label: _is3d ? 'Cambiar a 2D' : 'Cambiar a 3D', active: _is3d, onTap: _toggle3d, text: _is3d ? '3D' : '2D'),
+                    MapButton(label: _is3d ? 'Cambiar a 2D' : 'Cambiar a 3D', active: _is3d, onTap: _toggle3d, text: _is3d ? '3D' : '2D'),
                     const SizedBox(height: 8),
-                    _MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () => _map?.animateCamera(CameraUpdate.bearingTo(0))),
+                    MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () => _map?.animateCamera(CameraUpdate.bearingTo(0))),
                     const SizedBox(height: 8),
-                    _MapButton(icon: Icons.route_outlined, label: 'Centrar las rutas', onTap: _fit),
+                    MapButton(
+                      icon: Icons.route_outlined,
+                      label: 'Centrar las rutas',
+                      onTap: () {
+                        if (_followId != null) setState(() => _followId = null);
+                        _fit();
+                      },
+                    ),
+                    if (widget.buses.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      MapButton(icon: Icons.directions_bus, label: _followId == null ? 'Seguir el bus' : 'Dejar de seguir el bus', active: _followId != null, onTap: _toggleFollow),
+                    ],
                     const SizedBox(height: 8),
-                    _MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: _goToMe),
+                    MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: _goToMe),
                     const SizedBox(height: 8),
-                    _MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
+                    MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
                     const SizedBox(height: 8),
-                    _MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
+                    MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
                   ],
                 ),
               ),
@@ -371,8 +438,23 @@ class _RouteMapState extends State<RouteMap> {
   }
 }
 
-class _MapButton extends StatelessWidget {
-  const _MapButton({this.icon, required this.label, required this.onTap, this.active = false, this.text});
+/// Hoja para elegir la vista del mapa (Estándar, Claro, Detallado, Satélite). La usan el mapa de los pasajeros y el
+/// editor de rutas del dueño, para que se vean y se manejen igual.
+Future<MapKind?> pickMapKind(BuildContext context, MapKind current) => showFormSheet<MapKind>(
+      context,
+      title: 'Vista del mapa',
+      builder: (ctx) => Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final k in MapKind.values) MapKindTile(kind: k, selected: k == current, onTap: () => Navigator.of(ctx).pop(k)),
+        ],
+      ),
+    );
+
+/// Botón redondo oscuro de los controles laterales del mapa (el mismo en todos los mapas de la app).
+class MapButton extends StatelessWidget {
+  const MapButton({this.icon, required this.label, required this.onTap, this.active = false, this.text});
   final IconData? icon;
   final String? text;
   final String label;
@@ -405,8 +487,8 @@ class _MapButton extends StatelessWidget {
   }
 }
 
-class _KindTile extends StatelessWidget {
-  const _KindTile({required this.kind, required this.selected, required this.onTap});
+class MapKindTile extends StatelessWidget {
+  const MapKindTile({required this.kind, required this.selected, required this.onTap});
   final MapKind kind;
   final bool selected;
   final VoidCallback onTap;
@@ -443,27 +525,35 @@ class _KindTile extends StatelessWidget {
   }
 }
 
-/// Girador negro sobre un círculo blanco: se ve igual sobre el mapa claro, el satélite o el fondo de la app.
-class MapLoader extends StatelessWidget {
+/// Girador de la esquina: solo el icono negro, sin fondo.
+///
+/// Mientras está en pantalla avisa al indicador global ([NetworkActivity.mapLoaders]) para que no
+/// dibuje un segundo girador en la misma esquina.
+class MapLoader extends StatefulWidget {
   const MapLoader({super.key});
+
+  @override
+  State<MapLoader> createState() => _MapLoaderState();
+}
+
+class _MapLoaderState extends State<MapLoader> {
+  @override
+  void initState() {
+    super.initState();
+    NetworkActivity.mapLoaderChange(1);
+  }
+
+  @override
+  void dispose() {
+    NetworkActivity.mapLoaderChange(-1);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Semantics(
         liveRegion: true,
         label: 'Cargando',
-        child: ExcludeSemantics(
-          child: Container(
-            width: 36,
-            height: 36,
-            padding: const EdgeInsets.all(8),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2))],
-            ),
-            child: const CircularProgressIndicator(strokeWidth: 3, color: AppColors.ink),
-          ),
-        ),
+        child: ExcludeSemantics(child: const BigLoader()),
       );
 }
 
@@ -537,6 +627,9 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
     const chipsH = 44.0;
     final showChips = all && routes.isNotEmpty;
     final selectedRoute = _selected == null ? null : routes.where((r) => r.id == _selected).firstOrNull;
+    // Unidades en servicio ahora (de la ruta elegida, o de todas).
+    final allBuses = all ? (ref.watch(liveBusesProvider).valueOrNull ?? const <LiveBus>[]) : const <LiveBus>[];
+    final buses = _selected == null ? allBuses : [for (final b in allBuses) if ('${b.routeId}' == _selected) b];
     final bottomInset = media.padding.bottom + 10 + (showChips ? chipsH + 10 : 0);
 
     return Scaffold(
@@ -562,6 +655,7 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
                 controlsTop: media.padding.top + 64 + 12,
                 controlsBottom: bottomInset,
                 showLoader: false, // el girador va en la cabecera, encima del degradado
+                buses: buses,
                 onReady: () => setState(() => _mapReady = true),
               ),
             ),
@@ -630,7 +724,7 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
                 left: 12,
                 right: 68, // deja libres los botones laterales del mapa
                 bottom: media.padding.bottom + 10 + chipsH + 10,
-                child: _RouteCard(route: selectedRoute, color: RouteInfo.colorAt(routes.indexOf(selectedRoute))),
+                child: _RouteCard(route: selectedRoute, color: RouteInfo.colorAt(routes.indexOf(selectedRoute)), live: buses.length),
               ),
             if (showChips)
               Positioned(
@@ -672,9 +766,12 @@ String _errorText(Object? e) {
 
 /// Ficha de la ruta elegida: cuántas unidades la hacen y su inicio, paradas y fin.
 class _RouteCard extends StatelessWidget {
-  const _RouteCard({required this.route, required this.color});
+  const _RouteCard({required this.route, required this.color, this.live = 0});
   final RouteInfo route;
   final Color color;
+
+  /// Unidades de esta ruta en servicio ahora.
+  final int live;
 
   @override
   Widget build(BuildContext context) {
@@ -693,7 +790,10 @@ class _RouteCard extends StatelessWidget {
             Container(width: 12, height: 12, decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: AppColors.ink, width: 1.5))),
             const SizedBox(width: 8),
             Expanded(child: Text(route.name, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
-            Text('${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}', style: text.bodySmall?.copyWith(color: p.muted)),
+            Text(
+              live > 0 ? '$live en vivo · ${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}' : '${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}',
+              style: text.bodySmall?.copyWith(color: p.muted),
+            ),
           ]),
           if (stops.length >= 2) ...[
             const SizedBox(height: 6),

@@ -89,6 +89,11 @@ export function ownerRoutes({ ownerService, reportService, config }) {
     res.json(await ownerService.updateDriver(owner(req), req.valid.params.id, req.valid.body)),
   ));
 
+  // En vivo: choferes con turno abierto. La app lo consulta cada pocos segundos; nunca se cachea.
+  r.get("/live", wrap(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await reportService.live(owner(req)));
+  }));
   r.get("/reports/summary", validate({ query: z.object({ date: dateStr.default(() => todayMx()) }) }), wrap(async (req, res) =>
     res.json(await reportService.summary(owner(req), req.valid.query.date)),
   ));

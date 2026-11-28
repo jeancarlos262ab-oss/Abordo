@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/utils/live_bus.dart';
 import '../domain/passenger_models.dart';
 
 class PassengerRepository {
@@ -24,6 +25,12 @@ class PassengerRepository {
   /// Reporta que la unidad en la que acaba de pagar no es de esa ruta. Solo se acepta con un cobro ya pagado.
   Future<void> reportCharge(String chargeId, {String reason = 'not_this_route'}) =>
       _api.post('/public/charges/$chargeId/report', body: {'reason': reason});
+
+  /// Dónde va la unidad ahora (null si no está en servicio o no manda ubicación).
+  Future<LiveBus?> liveBus(String code) async {
+    final bus = (await _api.get('/public/units/$code/live'))['bus'];
+    return bus is Map<String, dynamic> ? LiveBus.fromPublic(bus) : null;
+  }
 
   Future<Charge> charge(String id) async => Charge.fromJson(await _api.get('/public/charges/$id'));
 }

@@ -4,7 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
+import '../widgets/big_loader.dart';
 
 /// Cuenta las peticiones en curso. La UI lo usa para el indicador de carga de la esquina,
 /// sin tocar el resto de la pantalla (como WhatsApp: "actualizando…").
@@ -12,6 +12,13 @@ class NetworkActivity {
   NetworkActivity._();
 
   static final ValueNotifier<int> pending = ValueNotifier<int>(0);
+  /// Cuántos giradores de mapa hay en pantalla: con alguno visible el indicador global se oculta.
+  static final ValueNotifier<int> mapLoaders = ValueNotifier<int>(0);
+
+  static void mapLoaderChange(int delta) {
+    scheduleMicrotask(() => mapLoaders.value = (mapLoaders.value + delta).clamp(0, 99));
+  }
+
   static const _silentKey = #abordoSilentNet;
 
   /// Ejecuta [fn] sin que sus peticiones cuenten para el indicador (sondeos periódicos en segundo plano).
@@ -44,7 +51,7 @@ class NetworkActivity {
   );
 }
 
-/// Ruedita discreta en la esquina superior derecha. No es un botón: no recibe toques.
+/// Girador grande (el mismo de los mapas) en la esquina superior derecha. No es un botón: no recibe toques.
 /// Aparece tras una breve espera para no parpadear con respuestas rápidas.
 class NetworkIndicator extends StatefulWidget {
   const NetworkIndicator({super.key});
@@ -61,11 +68,17 @@ class _NetworkIndicatorState extends State<NetworkIndicator> {
   void initState() {
     super.initState();
     NetworkActivity.pending.addListener(_onChange);
+    NetworkActivity.mapLoaders.addListener(_rebuild);
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     NetworkActivity.pending.removeListener(_onChange);
+    NetworkActivity.mapLoaders.removeListener(_rebuild);
     _delay?.cancel();
     super.dispose();
   }
@@ -87,18 +100,16 @@ class _NetworkIndicatorState extends State<NetworkIndicator> {
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.of(context).padding.top;
+    // Misma posición que el girador de los mapas; si un mapa ya muestra el suyo, este no se dibuja.
+    final visible = _show && NetworkActivity.mapLoaders.value == 0;
     return Positioned(
-      top: top + 6,
-      right: 10,
+      top: top + 14,
+      right: 8,
       child: IgnorePointer(
         child: AnimatedOpacity(
-          opacity: _show ? 1 : 0,
+          opacity: visible ? 1 : 0,
           duration: const Duration(milliseconds: 200),
-          child: const SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.rose),
-          ),
+          child: const BigLoader(),
         ),
       ),
     );

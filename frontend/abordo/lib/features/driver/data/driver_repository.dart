@@ -14,6 +14,14 @@ class DriverRepository {
   /// Cierra el turno y regresa el resumen final.
   Future<ShiftState> end() async => ShiftState.fromJson(await _api.delete('/driver/shift'));
 
+  /// Dónde va el teléfono. `heading` (grados desde el norte) solo si el GPS lo da con la unidad en movimiento.
+  Future<void> sendPosition({required double lat, required double lng, double? heading, double? speed}) => _api.post('/driver/shift/position', body: {
+        'lat': lat,
+        'lng': lng,
+        if (heading != null && heading >= 0) 'heading': heading,
+        if (speed != null && speed >= 0) 'speed': speed,
+      });
+
   Future<PaymentsBatch> newPayments(int afterSeq) async =>
       PaymentsBatch.fromJson(await _api.get('/driver/shift/payments', query: {'afterSeq': afterSeq}));
 }

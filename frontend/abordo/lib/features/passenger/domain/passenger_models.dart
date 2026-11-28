@@ -40,6 +40,7 @@ class Charge {
     required this.unitLabel,
     required this.route,
     required this.expiresAt,
+    this.unitCode,
     this.qrPayload,
     this.paymentLink,
     this.routePath,
@@ -53,6 +54,7 @@ class Charge {
         unitLabel: (j['unitLabel'] as String?) ?? '',
         route: (j['route'] as String?) ?? '',
         expiresAt: DateTime.parse(j['expiresAt'] as String),
+        unitCode: j['unitCode'] as String?,
         qrPayload: j['qrPayload'] as String?,
         paymentLink: j['paymentLink'] as String?,
         routePath: RoutePath.fromJson(j['routePath']),
@@ -68,6 +70,9 @@ class Charge {
   final String unitLabel;
   final String route;
   final DateTime expiresAt;
+
+  /// Código público de la unidad (el del QR): sirve para verla en el mapa en vivo.
+  final String? unitCode;
   final String? qrPayload;
   final String? paymentLink;
 

@@ -5,6 +5,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/money.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
@@ -13,6 +14,7 @@ import '../../../core/widgets/labeled_field.dart';
 import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
+import 'live_board.dart';
 import 'owner_widgets.dart';
 
 Future<void> _openForm(BuildContext context, {DriverItem? driver}) => showFormSheet<void>(
@@ -25,7 +27,10 @@ class DriversTab extends ConsumerWidget {
   const DriversTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => OwnerList<DriverItem>(
+  Widget build(BuildContext context, WidgetRef ref) {
+    // En vivo: quién ya está manejando y cobrando (se actualiza solo cada pocos segundos).
+    final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
+    return OwnerList<DriverItem>(
         value: ref.watch(driversProvider),
         onRefresh: () async => ref.invalidate(driversProvider),
         emptyIcon: AppIcons.groupsOutlined,
@@ -35,22 +40,28 @@ class DriversTab extends ConsumerWidget {
         header: (ctx, items) {
           final on = items.where((d) => d.active).length;
           final off = items.length - on;
+          final driving = live.shifts.length;
           return OwnerListHeader(
             title: '${items.length} ${items.length == 1 ? 'chofer' : 'choferes'}',
-            subtitle: off == 0
-                ? (on == 1 ? '1 con acceso a la app' : '$on con acceso a la app')
-                : '$on con acceso · $off sin acceso',
+            subtitle: [
+              driving == 0 ? 'Nadie en turno' : (driving == 1 ? '1 en turno ahora' : '$driving en turno ahora'),
+              if (off > 0) '$off sin acceso',
+            ].join(' · '),
           );
         },
-        itemBuilder: (ctx, d) => _DriverRow(driver: d),
+        itemBuilder: (ctx, d) => _DriverRow(driver: d, shift: live.byDriver(d.id)),
       );
+  }
 }
 
 /// Chofer como fila abierta: avatar con iniciales, nombre y usuario, el interruptor de acceso a la
 /// derecha y, debajo, las acciones. Sin tarjeta: solo el fondo y una línea fina entre filas.
 class _DriverRow extends ConsumerStatefulWidget {
-  const _DriverRow({required this.driver});
+  const _DriverRow({required this.driver, this.shift});
   final DriverItem driver;
+
+  /// Turno abierto del chofer (null: no está manejando ahora).
+  final LiveShift? shift;
 
   @override
   ConsumerState<_DriverRow> createState() => _DriverRowState();
@@ -79,7 +90,7 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
 
     return Semantics(
       container: true,
-      label: '${d.name}, usuario ${d.login}, ${d.active ? 'con acceso' : 'sin acceso'}.',
+      label: '${d.name}, usuario ${d.login}, ${!d.active ? 'sin acceso' : (widget.shift == null ? 'con acceso' : 'en turno en ${widget.shift!.unitLabel}, lleva ${Money.spoken(widget.shift!.amountCents)}')}.',
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
@@ -97,7 +108,10 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
                       Text(d.name, style: text.headlineSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                       Text('@${d.login}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 6),
-                      StateTag(label: d.active ? 'Puede cobrar' : 'Sin acceso', on: d.active),
+                      StateTag(
+                        label: !d.active ? 'Sin acceso' : (widget.shift == null ? 'Puede cobrar' : 'En turno · ${widget.shift!.unitLabel} · ${Money.format(widget.shift!.amountCents)}'),
+                        on: d.active && widget.shift != null,
+                      ),
                     ],
                   ),
                 ),

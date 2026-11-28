@@ -18,6 +18,13 @@ abstract final class AppConfig {
   static const driverPaymentsPoll = Duration(seconds: 3);
   static const ownerPanelPoll = Duration(seconds: 10);
 
+  /// Panel "en vivo" del dueño: qué choferes están manejando y cuánto llevan cobrado.
+  static const ownerLivePoll = Duration(seconds: 4);
+
+  /// Cada cuánto el teléfono del chofer reporta su posición, y cada cuánto el pasajero consulta dónde va su unidad.
+  static const driverGpsEvery = Duration(seconds: 4);
+  static const passengerLivePoll = Duration(seconds: 4);
+
   /// Largo del código público de cada unidad (el que va en el QR fijo).
   static const unitCodeMin = 4;
   static const unitCodeMax = 8;

@@ -7,12 +7,30 @@ import { phoneMx, validate, wrap } from "../lib/http.js";
 const code = z.object({ code: z.string().regex(/^\d{4,8}$/, "Código de la unidad inválido") });
 
 /** Endpoints del pasajero: no requieren cuenta. */
-export function publicRoutes({ units, routes, ownerService, chargeService, trustService, optionalAuth }) {
+export function publicRoutes({ units, routes, positions, ownerService, chargeService, trustService, optionalAuth }) {
   const r = Router();
   const limiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
 
   // Todas las rutas que los dueños verificados han trazado (inicio, paradas y fin), para el mapa de la app.
   r.get("/routes", wrap(async (_req, res) => res.json({ routes: await ownerService.publicRoutes() })));
+
+  // Mapa en vivo. Solo unidades con turno abierto y señal de los últimos 60 s; nunca incluye nada del chofer.
+  const LIVE_MAX_AGE_SEC = 60;
+  const liveLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
+  const busView = (p) => ({ unitId: p.unitId, unitLabel: p.unitLabel, routeId: p.routeId, lat: p.lat, lng: p.lng, heading: p.heading, speed: p.speed, updatedAt: p.updatedAt });
+
+  r.get("/routes/live", liveLimiter, wrap(async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ buses: (await positions.listPublicFresh(LIVE_MAX_AGE_SEC)).map(busView) });
+  }));
+
+  r.get("/units/:code/live", liveLimiter, validate({ params: code }), wrap(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const u = await units.findByCode(req.valid.params.code);
+    if (!u?.active) throw notFound("No encontramos esa unidad. Revisa el número.");
+    const bus = (await positions.listPublicFresh(LIVE_MAX_AGE_SEC)).find((p) => p.unitId === u.id);
+    res.json({ bus: bus ? busView(bus) : null });
+  }));
 
   r.get("/units/:code", validate({ params: code }), wrap(async (req, res) => {
     const u = await units.findByCode(req.valid.params.code);

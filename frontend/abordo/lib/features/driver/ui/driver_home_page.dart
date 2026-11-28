@@ -15,7 +15,6 @@ import '../../../core/theme/app_icons.dart';
 import 'active_shift_view.dart';
 import 'driver_profile_page.dart';
 import 'unit_picker.dart';
-import '../../../core/widgets/cover_image.dart';
 
 /// Pantalla del chofer: o elige unidad para empezar, o ve su turno en marcha.
 class DriverHomePage extends ConsumerWidget {
@@ -25,27 +24,38 @@ class DriverHomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final name = ref.watch(sessionProvider).valueOrNull?.user.firstName ?? '';
     final shift = ref.watch(shiftProvider);
+    final cobrando = shift.valueOrNull?.isActive ?? false;
     return PageScaffold(
       overlap: false,
       cover: true,
       title: 'Hola, $name',
       showBack: false,
-      actions: [
-        const CoverButton(color: AppColors.ink),
-        IconButton(
-          tooltip: 'Mi perfil',
-          iconSize: 26,
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          icon: const Icon(AppIcons.user),
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DriverProfilePage())),
-        ),
-        const LogoutAction(),
-      ],
       hero: _ShiftHero(shift: shift.valueOrNull),
-      child: AsyncValueView<ShiftState>(
-        value: shift,
-        onRetry: () => ref.invalidate(shiftProvider),
-        data: (s) => s.isActive ? ActiveShiftView(shift: s) : const UnitPicker(),
+      // Perfil y salir: abajo a la derecha, solo icono sobre fondo negro. No aparecen mientras se cobra.
+      floatingActionButton: cobrando
+          ? null
+          : Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _RoundAction(
+            icon: AppIcons.user,
+            tooltip: 'Mi perfil',
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DriverProfilePage())),
+          ),
+          const SizedBox(width: 12),
+          _RoundAction(icon: AppIcons.signOut, tooltip: 'Salir', onTap: () => confirmLogout(context, ref)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AsyncValueView<ShiftState>(
+            value: shift,
+            onRetry: () => ref.invalidate(shiftProvider),
+            data: (s) => s.isActive ? ActiveShiftView(shift: s) : const UnitPicker(),
+          ),
+          if (!cobrando) const SizedBox(height: 72), // sitio para los botones flotantes
+        ],
       ),
     );
   }
@@ -98,7 +108,7 @@ class _ShiftHero extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(Money.format(s.amountCents), style: text.displayMedium?.copyWith(color: AppColors.ink)),
+            child: Text(Money.format(s.amountCents), style: text.displayLarge?.copyWith(color: AppColors.ink)),
           ),
           const SizedBox(height: 4),
           Text(
@@ -109,4 +119,25 @@ class _ShiftHero extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Botón redondo negro con solo el icono en blanco.
+class _RoundAction extends StatelessWidget {
+  const _RoundAction({required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        onPressed: onTap,
+        tooltip: tooltip,
+        style: IconButton.styleFrom(
+          backgroundColor: AppColors.ink,
+          foregroundColor: Colors.white,
+          fixedSize: const Size.square(56),
+          shape: const CircleBorder(),
+        ),
+        icon: Icon(icon, size: 26),
+      );
 }

@@ -33,8 +33,9 @@ class DriverProfilePage extends ConsumerWidget {
                 IconButton(
                   tooltip: 'Regresar',
                   onPressed: () => Navigator.of(context).maybePop(),
+                  style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: p.text),
                   constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  icon: const Icon(AppIcons.caretLeft),
+                  icon: const Icon(AppIcons.back, size: 24),
                 ),
                 const SizedBox(width: 4),
                 Text('Mi perfil', style: text.titleLarge),

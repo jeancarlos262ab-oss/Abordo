@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
@@ -18,6 +19,11 @@ final driverUnitsProvider = FutureProvider<List<ShiftUnit>>((ref) {
   return ref.watch(driverRepositoryProvider).units();
 });
 
+/// Estado del GPS del chofer durante el turno, para avisarle si algo impide que lo vean en el mapa.
+enum GpsStatus { off, starting, ok, denied, deniedForever, serviceOff }
+
+final gpsStatusProvider = StateProvider<GpsStatus>((_) => GpsStatus.off);
+
 final shiftProvider = AsyncNotifierProvider.autoDispose<ShiftController, ShiftState>(ShiftController.new);
 
 /// Turno del chofer. Mientras hay un turno abierto consulta cada 3 s los pagos nuevos,
@@ -26,11 +32,20 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
   Timer? _timer;
   bool _polling = false;
 
+  // GPS: mientras hay turno se manda la posición cada pocos segundos (aunque el bus esté parado, para que se vea "con señal").
+  StreamSubscription<Position>? _gps;
+  Timer? _gpsTimer;
+  Position? _lastPos;
+  bool _sending = false;
+
   DriverRepository get _repo => ref.read(driverRepositoryProvider);
 
   @override
   Future<ShiftState> build() async {
-    ref.onDispose(() => _timer?.cancel());
+    ref.onDispose(() {
+      _timer?.cancel();
+      _stopGps();
+    });
     final shift = await _repo.current();
     _syncTimer(shift);
     return shift;
@@ -59,6 +74,88 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
   void _syncTimer(ShiftState shift) {
     _timer?.cancel();
     _timer = shift.isActive ? Timer.periodic(AppConfig.driverPaymentsPoll, (_) => _poll()) : null;
+    if (shift.isActive) {
+      if (_gps == null) unawaited(startGps());
+    } else {
+      _stopGps();
+    }
+  }
+
+  /// Pide el permiso (si hace falta) y empieza a seguir al teléfono. Se puede llamar de nuevo desde el aviso
+  /// "Activar ubicación" cuando el chofer ya cambió el permiso en los ajustes.
+  Future<void> startGps() async {
+    final status = ref.read(gpsStatusProvider.notifier);
+    status.state = GpsStatus.starting;
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        status.state = GpsStatus.serviceOff;
+        return;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.deniedForever) {
+        status.state = GpsStatus.deniedForever;
+        return;
+      }
+      if (perm == LocationPermission.denied) {
+        status.state = GpsStatus.denied;
+        return;
+      }
+      await _gps?.cancel();
+      _gps = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
+      ).listen(
+        (pos) {
+          _lastPos = pos;
+          status.state = GpsStatus.ok;
+          _sendPosition(); // enseguida, sin esperar al reloj: así el bus se mueve apenas el chofer avanza
+        },
+        onError: (_) => status.state = GpsStatus.serviceOff,
+      );
+      _gpsTimer?.cancel();
+      _gpsTimer = Timer.periodic(AppConfig.driverGpsEvery, (_) => _sendPosition());
+    } catch (_) {
+      status.state = GpsStatus.serviceOff;
+    }
+  }
+
+  void _stopGps() {
+    _gps?.cancel();
+    _gps = null;
+    _gpsTimer?.cancel();
+    _gpsTimer = null;
+    _lastPos = null;
+    // Se difiere: este método también corre al destruirse el proveedor y ahí ya no se puede escribir en otro.
+    Future.microtask(() {
+      try {
+        ref.read(gpsStatusProvider.notifier).state = GpsStatus.off;
+      } catch (_) {}
+    });
+  }
+
+  DateTime _lastSent = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<void> _sendPosition() async {
+    final pos = _lastPos;
+    final current = state.valueOrNull;
+    if (pos == null || _sending || current == null || !current.isActive) return;
+    // Máximo una por segundo, aunque el GPS reporte más seguido.
+    if (DateTime.now().difference(_lastSent) < const Duration(milliseconds: 1500)) return;
+    _sending = true;
+    _lastSent = DateTime.now();
+    try {
+      await _repo.sendPosition(
+        lat: pos.latitude,
+        lng: pos.longitude,
+        // El rumbo del GPS solo sirve en movimiento; parado el servidor conserva el anterior.
+        heading: pos.speed > 1.0 ? pos.heading : null,
+        speed: pos.speed,
+      );
+    } on ApiException {
+      // Sin señal un momento: el siguiente envío lo recupera.
+    } finally {
+      _sending = false;
+    }
   }
 
   Future<void> _poll() async {

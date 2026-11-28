@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/network_activity.dart';
 import '../../../core/providers.dart';
+import '../../../core/utils/live_bus.dart';
 import '../../../core/utils/polling.dart';
 import '../data/passenger_repository.dart';
 import '../domain/passenger_models.dart';
@@ -27,4 +32,18 @@ final paymentsProvider = FutureProvider<PaymentHistory>((ref) {
 final chargeStatusProvider = StreamProvider.autoDispose.family<Charge, String>((ref, id) {
   final repo = ref.watch(passengerRepositoryProvider);
   return poll(AppConfig.payStatusPoll, () => repo.charge(id), until: (c) => c.isFinal);
+});
+
+/// Dónde va una unidad, en vivo (cada [AppConfig.passengerLivePoll]). Null = sin servicio o sin señal.
+/// Un fallo de red aislado conserva lo último que se vio.
+final liveBusProvider = StreamProvider.autoDispose.family<LiveBus?, String>((ref, code) async* {
+  final repo = ref.watch(passengerRepositoryProvider);
+  while (true) {
+    try {
+      yield await NetworkActivity.silent(() => repo.liveBus(code));
+    } on ApiException {
+      // Sin señal un momento: se reintenta en el siguiente ciclo.
+    }
+    await Future<void>.delayed(AppConfig.passengerLivePoll);
+  }
 });

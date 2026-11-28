@@ -79,11 +79,11 @@ class _ScanPageState extends State<ScanPage> {
                 alignment: Alignment.topLeft,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: IconButton.filled(
+                  child: IconButton(
                     onPressed: () => Navigator.of(context).pop(),
                     tooltip: 'Regresar',
-                    style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white, fixedSize: const Size.square(48)),
-                    icon: const Icon(AppIcons.back, size: 20),
+                    style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: Colors.white, fixedSize: const Size.square(48)),
+                    icon: const Icon(AppIcons.back, size: 24),
                   ),
                 ),
               ),

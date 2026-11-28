@@ -1,3 +1,5 @@
+import '../../../core/utils/live_bus.dart';
+
 /// Resultado de la verificación automática con pey. Hasta que sea `verified` el dueño no puede dar de alta
 /// unidades ni cobrar.
 class OwnerVerification {
@@ -94,6 +96,97 @@ class DriverItem {
   final String name;
   final String login;
   final bool active;
+}
+
+/// Un chofer con turno abierto (ya está manejando y cobrando) y lo que lleva en ese turno.
+class LiveShift {
+  const LiveShift({
+    required this.shiftId,
+    required this.startedAt,
+    required this.unitId,
+    required this.unitLabel,
+    required this.route,
+    required this.driverId,
+    required this.driverName,
+    required this.count,
+    required this.amountCents,
+    this.lastPaidAt,
+    this.routeId,
+    this.bus,
+  });
+
+  factory LiveShift.fromJson(Map<String, dynamic> j) {
+    final unit = j['unit'] as Map<String, dynamic>;
+    final driver = j['driver'] as Map<String, dynamic>;
+    final pos = j['position'] as Map<String, dynamic>?;
+    return LiveShift(
+      shiftId: j['shiftId'] as int,
+      startedAt: j['startedAt'] as String,
+      unitId: unit['id'] as int,
+      unitLabel: unit['label'] as String,
+      route: unit['route'] as String,
+      driverId: driver['id'] as int,
+      driverName: driver['name'] as String,
+      count: j['count'] as int,
+      amountCents: j['amountCents'] as int,
+      lastPaidAt: j['lastPaidAt'] as String?,
+      routeId: unit['routeId'] as int?,
+      bus: pos == null
+          ? null
+          : LiveBus.fromOwner(unitId: unit['id'] as int, label: unit['label'] as String, routeId: unit['routeId'] as int?, pos: pos),
+    );
+  }
+
+  final int shiftId;
+  final String startedAt;
+  final int unitId;
+  final String unitLabel;
+  final String route;
+  final int driverId;
+  final String driverName;
+  final int count;
+  final int amountCents;
+  final String? lastPaidAt;
+  final int? routeId;
+
+  /// Dónde va (null si el teléfono del chofer aún no manda ubicación).
+  final LiveBus? bus;
+
+  bool get hasGps => bus != null;
+  bool get offRoute => bus?.offRoute ?? false;
+  bool get noSignal => bus?.stale ?? false;
+}
+
+/// Quién está en turno ahora mismo. Se consulta cada pocos segundos.
+class LiveBoard {
+  const LiveBoard(this.shifts);
+
+  factory LiveBoard.fromJson(Map<String, dynamic> j) =>
+      LiveBoard([for (final s in j['shifts'] as List) LiveShift.fromJson(s as Map<String, dynamic>)]);
+
+  static const empty = LiveBoard([]);
+
+  final List<LiveShift> shifts;
+
+  LiveShift? byUnit(int unitId) {
+    for (final s in shifts) {
+      if (s.unitId == unitId) return s;
+    }
+    return null;
+  }
+
+  LiveShift? byDriver(int driverId) {
+    for (final s in shifts) {
+      if (s.driverId == driverId) return s;
+    }
+    return null;
+  }
+
+  /// Buses con ubicación, para dibujarlos en el mapa.
+  List<LiveBus> get buses => [for (final s in shifts) if (s.bus != null) s.bus!];
+
+  int get count => shifts.fold(0, (n, s) => n + s.count);
+  int get amountCents => shifts.fold(0, (n, s) => n + s.amountCents);
 }
 
 class Ranked {

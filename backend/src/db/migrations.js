@@ -172,4 +172,19 @@ export const MIGRATIONS = [
   -- [[lat,lng], ...] siguiendo las calles. NULL (rutas viejas): se usan los puntos unidos en línea recta.
   ALTER TABLE routes ADD COLUMN route_path JSONB;
   `,
+
+  /* 8 · seguimiento en vivo: última posición GPS de cada unidad con turno abierto (una fila por unidad) */
+  `
+  CREATE TABLE unit_positions (
+    unit_id     INTEGER PRIMARY KEY REFERENCES units(id),
+    shift_id    INTEGER NOT NULL REFERENCES shifts(id),
+    lat         DOUBLE PRECISION NOT NULL,
+    lng         DOUBLE PRECISION NOT NULL,
+    heading     REAL,            -- rumbo en grados (0 = norte); NULL si aún no se conoce
+    speed       REAL,            -- m/s
+    off_route_m REAL,            -- distancia al trazo de su ruta; NULL si la unidad no tiene ruta con trazo
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX idx_unit_positions_updated ON unit_positions (updated_at);
+  `,
 ];

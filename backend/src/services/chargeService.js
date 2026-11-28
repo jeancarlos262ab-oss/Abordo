@@ -7,6 +7,7 @@ export const chargeView = (c, unit, route) => ({
   status: c.status,
   amountCents: c.amountCents,
   unitLabel: unit?.label,
+  unitCode: unit?.code, // para ver la unidad en el mapa en vivo (es el mismo código que ya está en el QR)
   route: unit?.route,
   routePath: route?.routePath, // el recorrido que dibuja la app tras pagar (si la unidad está ligada a una ruta del mapa)
   stops: route?.stops,
