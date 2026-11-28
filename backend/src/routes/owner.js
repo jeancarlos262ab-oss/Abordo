@@ -15,7 +15,13 @@ const point = z.object({
   lng: z.number().min(-119).max(-86),
   name: z.string().trim().max(60).optional(),
 });
-const routeFields = { name: z.string().trim().min(1).max(40), points: z.array(point).min(2, "Marca al menos el inicio y el fin.").max(60, "Máximo 60 puntos por ruta.") };
+// Camino por calles que calcula la app entre los puntos: [[lat, lng], ...] (ya simplificado; opcional).
+const pathPoint = z.tuple([z.number().min(14).max(33.5), z.number().min(-119).max(-86)]);
+const routeFields = {
+  name: z.string().trim().min(1).max(40),
+  points: z.array(point).min(2, "Marca al menos el inicio y el fin.").max(60, "Máximo 60 puntos por ruta."),
+  routePath: z.array(pathPoint).min(2).max(5000, "El trazo de la ruta es demasiado largo.").optional(),
+};
 const driverFields = {
   name: z.string().trim().min(2).max(80),
   pin: z.string().regex(/^\d{4,6}$/, "El PIN debe tener de 4 a 6 números"),

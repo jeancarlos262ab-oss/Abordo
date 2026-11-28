@@ -21,7 +21,7 @@ import 'route_map.dart' show MapLoader;
 class RouteMap3D extends StatefulWidget {
   const RouteMap3D({
     super.key,
-    this.path = RoutePath.demo,
+    required this.path,
     this.height = 220,
     this.interactive = false,
     this.autoRotate = true,
@@ -73,11 +73,10 @@ class _RouteMap3DState extends State<RouteMap3D> {
     if (c == null) return;
     final line = widget.path.points.map(_ll).toList();
     // Contorno blanco + trazo rosa (la ruta).
-    await c.addLine(LineOptions(geometry: line, lineColor: '#231F20', lineWidth: 9, lineJoin: 'round'));
     await c.addLine(LineOptions(geometry: line, lineColor: '#F7B5CD', lineWidth: 5, lineJoin: 'round'));
     // Salida y destino.
-    await c.addCircle(CircleOptions(geometry: line.first, circleRadius: 8, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
-    await c.addCircle(CircleOptions(geometry: line.last, circleRadius: 10, circleColor: '#F7B5CD', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
+    await c.addCircle(CircleOptions(geometry: line.first, circleRadius: 8, circleColor: '#231F20'));
+    await c.addCircle(CircleOptions(geometry: line.last, circleRadius: 10, circleColor: '#F7B5CD'));
     if (!mounted) return;
     setState(() => _ready = true);
     _startSpin();

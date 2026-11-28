@@ -57,6 +57,11 @@ class _OwnerShellState extends ConsumerState<OwnerShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int?>(ownerTabRequestProvider, (_, i) {
+      if (i == null) return;
+      ref.read(ownerTabRequestProvider.notifier).state = null;
+      _go(i);
+    });
     final tab = _tabs[_index];
     final text = Theme.of(context).textTheme;
     final fade = reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 220);

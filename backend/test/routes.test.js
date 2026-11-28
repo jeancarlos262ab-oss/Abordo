@@ -50,6 +50,25 @@ describe("rutas con mapa", () => {
     assert.equal(route.ownerId, undefined);
   });
 
+  it("guarda el trazo por calles y lo devuelve tal cual; sin trazo usa los puntos", async () => {
+    // Trazo denso (como el que calcula la app siguiendo las calles), mucho más pesado que 50 kb.
+    const dense = Array.from({ length: 3000 }, (_, i) => [19.4326 - i * 0.00001, -99.1332 - i * 0.00001]);
+    const r = await call("POST", "/api/owner/routes", { token: owner, body: { name: "Ruta calles", points, routePath: dense } });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.routePath.length, 3000);
+    assert.deepEqual(r.body.routePath[1], dense[1]);
+    const id = r.body.id;
+    // Renombrar conserva el trazo.
+    const renamed = await call("PATCH", `/api/owner/routes/${id}`, { token: owner, body: { name: "Ruta calles 2" } });
+    assert.equal(renamed.body.routePath.length, 3000);
+    // Cambiar los puntos sin mandar trazo nuevo lo descarta: vuelve a los puntos.
+    const moved = await call("PATCH", `/api/owner/routes/${id}`, { token: owner, body: { points: points.slice(0, 2) } });
+    assert.equal(moved.body.routePath.length, 2);
+    // Un trazo fuera de México o demasiado largo se rechaza.
+    assert.equal((await call("POST", "/api/owner/routes", { token: owner, body: { name: "Y", points, routePath: [[51.5, -0.12], [51.6, -0.13]] } })).status, 400);
+    assert.equal((await call("DELETE", `/api/owner/routes/${id}`, { token: owner })).status, 204);
+  });
+
   it("valida los puntos y el nombre repetido", async () => {
     const bad = (p) => call("POST", "/api/owner/routes", { token: owner, body: { name: "X", points: p } });
     assert.equal((await bad([points[0]])).status, 400); // un solo punto

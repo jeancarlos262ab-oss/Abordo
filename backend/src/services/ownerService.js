@@ -173,7 +173,7 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     async updateRoute(ownerId, id, data) {
       const r = await routes.findOwned(ownerId, id);
       if (!r) throw notFound("No encontramos esa ruta.");
-      if (data.name === undefined && data.points === undefined) throw badRequest("No hay nada que cambiar.");
+      if (data.name === undefined && data.points === undefined && data.routePath === undefined) throw badRequest("No hay nada que cambiar.");
       try {
         const saved = routeView(await routes.update(id, data));
         // Las unidades ligadas guardan el nombre como texto: si la ruta cambia de nombre, se actualizan.

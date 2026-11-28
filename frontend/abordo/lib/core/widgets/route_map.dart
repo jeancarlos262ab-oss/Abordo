@@ -12,6 +12,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../network/api_exception.dart';
+import '../services/road_router.dart';
 import '../state/routes_provider.dart';
 import '../utils/route_info.dart';
 import '../utils/route_path.dart';
@@ -40,7 +41,8 @@ const _satelliteStyle = '{"version":8,"sources":{"sat":{"type":"raster","tiles":
 class RouteMap extends StatefulWidget {
   const RouteMap({
     super.key,
-    this.path = RoutePath.demo,
+    this.path,
+    this.stops = const [],
     this.height = 260,
     this.interactive = true,
     this.controls = true,
@@ -55,7 +57,11 @@ class RouteMap extends StatefulWidget {
     this.onReady,
   });
 
-  final RoutePath path;
+  /// Recorrido suelto a dibujar. Null = no se dibuja nada (sin rutas de ejemplo).
+  final RoutePath? path;
+
+  /// Inicio, paradas y fin del recorrido suelto [path] (las rutas de [routes] ya traen los suyos).
+  final List<RouteStop> stops;
 
   /// Varias rutas a la vez (cada una de su color). Si se da, tiene prioridad sobre [path].
   final List<RouteInfo> routes;
@@ -111,7 +117,9 @@ class _RouteMapState extends State<RouteMap> {
   /// Rutas con trazo, ya con su color. Sin `routes` se dibuja el [RouteMap.path] suelto.
   List<({RouteInfo? info, List<LatLng> line, Color color, bool selected})> get _lines {
     if (widget.routes.isEmpty) {
-      return [(info: null, line: widget.path.points.map((p) => LatLng(p.lat, p.lng)).toList(), color: AppColors.rose, selected: true)];
+      final path = widget.path;
+      if (path == null) return const [];
+      return [(info: null, line: path.points.map((p) => LatLng(p.lat, p.lng)).toList(), color: AppColors.rose, selected: true)];
     }
     final out = <({RouteInfo? info, List<LatLng> line, Color color, bool selected})>[];
     for (var i = 0; i < widget.routes.length; i++) {
@@ -156,26 +164,56 @@ class _RouteMapState extends State<RouteMap> {
     final c = _map;
     if (c == null || !_styleLoaded) return;
     final gen = ++_gen;
+    // Primero se calcula el camino por calle de cada ruta y recién entonces se dibuja todo junto (sin parpadeos).
+    final lines = _lines;
+    final roads = await Future.wait([for (final l in lines) _roadGeometry(l.info?.stops ?? widget.stops, l.line)]);
+    if (gen != _gen || !mounted) return;
     await c.clearLines();
     await c.clearCircles();
     final multi = widget.routes.isNotEmpty;
-    for (final l in _lines) {
+    for (var n = 0; n < lines.length; n++) {
+      final l = lines[n];
       if (gen != _gen || !mounted) return;
       final hex = RouteInfo.hex(l.color);
       final strong = l.selected;
       final opacity = strong ? 1.0 : .35;
-      await c.addLine(LineOptions(geometry: l.line, lineColor: '#231F20', lineWidth: strong ? 9 : 6, lineJoin: 'round', lineOpacity: opacity));
-      await c.addLine(LineOptions(geometry: l.line, lineColor: hex, lineWidth: strong ? 5 : 3, lineJoin: 'round', lineOpacity: opacity));
+      await c.addLine(LineOptions(geometry: roads[n], lineColor: hex, lineWidth: strong ? 5 : 3, lineJoin: 'round', lineOpacity: opacity));
       // Salida y destino (en el modo de varias rutas, solo de la ruta resaltada).
       if (!multi || (strong && widget.selectedId != null)) {
         // Paradas intermedias que marcó el dueño (círculos chicos); inicio blanco y fin del color de la ruta.
-        final stops = l.info?.stops ?? const <RouteStop>[];
+        final stops = l.info?.stops ?? widget.stops;
         for (var i = 1; i < stops.length - 1; i++) {
-          await c.addCircle(CircleOptions(geometry: LatLng(stops[i].lat, stops[i].lng), circleRadius: 6, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 3));
+          await c.addCircle(CircleOptions(geometry: LatLng(stops[i].lat, stops[i].lng), circleRadius: 6, circleColor: hex));
         }
-        await c.addCircle(CircleOptions(geometry: l.line.first, circleRadius: 9, circleColor: '#FFFFFF', circleStrokeColor: '#231F20', circleStrokeWidth: 4));
-        await c.addCircle(CircleOptions(geometry: l.line.last, circleRadius: 10, circleColor: hex, circleStrokeColor: '#231F20', circleStrokeWidth: 4));
+        await c.addCircle(CircleOptions(geometry: l.line.first, circleRadius: 9, circleColor: '#231F20'));
+        await c.addCircle(CircleOptions(geometry: l.line.last, circleRadius: 10, circleColor: hex));
       }
+    }
+  }
+
+  static bool _sameStops(List<RouteStop> a, List<RouteStop> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].lat != b[i].lat || a[i].lng != b[i].lng) return false;
+    }
+    return true;
+  }
+
+  /// Trazos con más puntos que esto ya vienen siguiendo las calles: se dibujan tal cual.
+  static const _roadLikePoints = 60;
+
+  /// Camino por calle de una ruta. El servidor suele guardar solo los puntos que marcó el dueño (y unirlos en
+  /// línea recta), así que aquí se vuelve a trazar por las calles pasando por esos puntos, igual que en el editor.
+  /// Si no hay servicio de calles, se dibuja el trazo original.
+  Future<List<LatLng>> _roadGeometry(List<RouteStop> stops, List<LatLng> line) async {
+    if (line.length > _roadLikePoints) return line;
+    final waypoints = stops.length >= 2 ? [for (final s in stops) LatLng(s.lat, s.lng)] : line;
+    if (waypoints.length < 2) return line;
+    try {
+      return await RoadRouter.instance.through(waypoints);
+    } catch (_) {
+      return line;
     }
   }
 
@@ -193,7 +231,7 @@ class _RouteMapState extends State<RouteMap> {
   void didUpdateWidget(RouteMap old) {
     super.didUpdateWidget(old);
     if (!_styleLoaded) return;
-    if (!identical(old.routes, widget.routes) || old.selectedId != widget.selectedId || old.path != widget.path) {
+    if (!identical(old.routes, widget.routes) || old.selectedId != widget.selectedId || old.path != widget.path || !_sameStops(old.stops, widget.stops)) {
       _draw();
       _fit();
     }
@@ -492,8 +530,10 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
     final all = widget.path == null;
     final async = all ? ref.watch(routesProvider) : null;
     final routes = async?.valueOrNull ?? const <RouteInfo>[];
-    final loading = !_mapOn || !_mapReady || (async?.isLoading ?? false);
     final drawable = routes.where((r) => r.hasPath).length;
+    // Error o sin rutas: se muestra un aviso a pantalla completa (sin mapa detrás) en lugar de un mapa vacío.
+    final blocked = all && async != null && (async.hasError || (!async.isLoading && drawable == 0));
+    final loading = !blocked && (!_mapOn || !_mapReady || (async?.isLoading ?? false));
     const chipsH = 44.0;
     final showChips = all && routes.isNotEmpty;
     final selectedRoute = _selected == null ? null : routes.where((r) => r.id == _selected).firstOrNull;
@@ -508,12 +548,14 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
           fit: StackFit.expand,
           children: [
             // El mapa ocupa toda la pantalla, hasta los bordes.
-            if (!_mapOn)
+            if (blocked)
+              const SizedBox.shrink()
+            else if (!_mapOn)
               ColoredBox(color: p.field)
             else
             LayoutBuilder(
               builder: (context, c) => RouteMap(
-                path: widget.path ?? RoutePath.demo,
+                path: widget.path,
                 routes: routes,
                 selectedId: _selected,
                 height: c.maxHeight,
@@ -523,6 +565,26 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
                 onReady: () => setState(() => _mapReady = true),
               ),
             ),
+            if (blocked)
+              // Aviso a todo el ancho y alto, debajo de la cabecera.
+              Positioned.fill(
+                child: ColoredBox(
+                  color: p.background,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: media.padding.top + 64, bottom: media.padding.bottom),
+                    child: SizedBox.expand(
+                      child: async!.hasError
+                          ? MessageView(
+                              icon: AppIcons.mapPin,
+                              message: _errorText(async.error),
+                              actionLabel: 'Reintentar',
+                              onAction: () => ref.invalidate(routesProvider),
+                            )
+                          : const MessageView(icon: AppIcons.mapPin, message: 'Aún no hay rutas con recorrido. Aparecerán aquí cuando los dueños las registren.'),
+                    ),
+                  ),
+                ),
+              ),
             // Botón de regreso y título encima del mapa, sobre un degradado suave para que se lean.
             Positioned(
               top: 0,
@@ -563,23 +625,6 @@ class _RouteMapPageState extends ConsumerState<RouteMapPage> {
                 ),
               ),
             ),
-            if (all && async != null && async.hasError)
-              Center(
-                child: _Notice(
-                  child: MessageView(
-                    icon: AppIcons.mapPin,
-                    message: _errorText(async.error),
-                    actionLabel: 'Reintentar',
-                    onAction: () => ref.invalidate(routesProvider),
-                  ),
-                ),
-              )
-            else if (all && async != null && !async.isLoading && drawable == 0)
-              Center(
-                child: _Notice(
-                  child: MessageView(icon: AppIcons.mapPin, message: 'Aún no hay rutas con recorrido. Aparecerán aquí cuando los dueños las registren.'),
-                ),
-              ),
             if (selectedRoute != null)
               Positioned(
                 left: 12,
@@ -623,19 +668,6 @@ String _errorText(Object? e) {
     return e.message;
   }
   return 'No pudimos cargar las rutas.';
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.symmetric(horizontal: 32),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: context.palette.background, borderRadius: BorderRadius.circular(Dimens.rLg), border: Border.all(color: context.palette.border)),
-        child: child,
-      );
 }
 
 /// Ficha de la ruta elegida: cuántas unidades la hacen y su inicio, paradas y fin.

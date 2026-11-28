@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/services/road_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
@@ -17,6 +20,10 @@ import '../state/owner_providers.dart';
 
 /// Pantalla donde el dueño traza su ruta tocando el mapa: el **primer punto es el inicio**, el **último el fin**
 /// y los de en medio son las **paradas**. Devuelve la [RouteInfo] guardada (o null si se cierra sin guardar).
+///
+/// Cada toque se **ajusta a la calle más cercana** (si toca una casa, un terreno o cualquier cosa que no sea
+/// calle, el punto se mueve a la calle de al lado) y el trazo entre puntos **sigue las calles**, como al marcar
+/// un destino en GTA.
 class RouteEditorPage extends ConsumerStatefulWidget {
   const RouteEditorPage({super.key, this.route});
 
@@ -34,8 +41,22 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   static const _mexico = LatLng(23.6345, -102.5528);
   static const _color = '#E63946';
 
+  /// Si la calle más cercana está más lejos que esto, se rechaza el toque (p. ej. en medio del campo o del mar).
+  static const _maxSnapMeters = 300.0;
+  final _router = RoadRouter.instance;
+
   late final _name = TextEditingController(text: widget.route?.name);
   late List<RouteStop> _stops = List.of(widget.route?.stops ?? const []);
+
+  /// `_legs[i]` es el camino por calle entre `_stops[i]` y `_stops[i + 1]`.
+  List<List<LatLng>> _legs = [];
+
+  /// Dónde tocó la persona mientras se ajusta a la calle (se muestra como un punto gris).
+  LatLng? _pending;
+
+  /// Los cambios se hacen de uno en uno y en orden, aunque la persona toque rápido.
+  Future<void> _queue = Future.value();
+  int _working = 0;
 
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
@@ -85,6 +106,15 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     );
   }
 
+  /// Todo el camino por calle, de inicio a fin, en una sola lista.
+  List<LatLng> get _line {
+    final out = <LatLng>[];
+    for (final l in _legs) {
+      out.addAll(out.isEmpty ? l : l.skip(1));
+    }
+    return out;
+  }
+
   String _label(int i) => i == 0 ? 'Inicio' : (i == _stops.length - 1 ? 'Fin' : 'Parada $i');
 
   // ───────────────────────────── mapa ─────────────────────────────
@@ -96,10 +126,13 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     await c.clearLines();
     await c.clearCircles();
     if (gen != _gen || !mounted) return;
-    if (_stops.length >= 2) {
-      final line = _stops.map(_ll).toList();
-      await c.addLine(LineOptions(geometry: line, lineColor: '#231F20', lineWidth: 9, lineJoin: 'round'));
+    final line = _line;
+    if (line.length >= 2) {
       await c.addLine(LineOptions(geometry: line, lineColor: _color, lineWidth: 5, lineJoin: 'round'));
+    }
+    final pending = _pending;
+    if (pending != null) {
+      await c.addCircle(CircleOptions(geometry: pending, circleRadius: 6, circleColor: '#9E9E9E', circleOpacity: .8));
     }
     for (var i = 0; i < _stops.length; i++) {
       if (gen != _gen || !mounted) return;
@@ -108,9 +141,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
       await c.addCircle(CircleOptions(
         geometry: _ll(_stops[i]),
         circleRadius: isStart || isEnd ? 11 : 7,
-        circleColor: isEnd ? _color : '#FFFFFF',
-        circleStrokeColor: '#231F20',
-        circleStrokeWidth: isStart || isEnd ? 4 : 3,
+        circleColor: isStart ? '#231F20' : _color,
       ));
     }
   }
@@ -123,6 +154,8 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     final b = _bounds;
     if (b != null) {
       await _map?.moveCamera(CameraUpdate.newLatLngBounds(b, left: 48, top: 120, right: 48, bottom: 48));
+      // Ruta que ya existía: sus puntos se ajustan a la calle y se le traza el camino por calles.
+      _enqueue(_loadExisting);
     } else {
       // Sin puntos todavía: se abre donde está la persona (sin pedir permiso; si no hay posición, vista de México).
       try {
@@ -132,17 +165,90 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     }
   }
 
-  void _set(List<RouteStop> next) {
-    setState(() => _stops = next);
-    _draw();
+  /// Pone en cola un cambio para que se apliquen en orden y se vea el girador mientras se calculan las calles.
+  void _enqueue(Future<void> Function() job) {
+    if (mounted) setState(() => _working++);
+    _queue = _queue.then((_) => job()).catchError((_) {}).whenComplete(() {
+      if (mounted) setState(() => _working--);
+    });
   }
 
-  void _addAt(double lat, double lng) {
-    if (_stops.length >= _maxPoints) {
-      showMessage(context, 'Máximo $_maxPoints puntos por ruta.', error: true);
-      return;
+  /// Calcula el camino por calle entre cada par de puntos. Los tramos ya calculados salen de la memoria.
+  Future<List<List<LatLng>>> _buildLegs(List<RouteStop> stops) async {
+    final out = <List<LatLng>>[];
+    for (var k = 0; k < stops.length - 1; k++) {
+      final a = _ll(stops[k]), b = _ll(stops[k + 1]);
+      try {
+        out.add(await _router.leg(a, b));
+      } catch (_) {
+        out.add([a, b]); // sin servicio: línea recta solo en ese tramo, no se pierde el resto
+      }
     }
-    _set([..._stops, RouteStop(lat: lat, lng: lng)]);
+    return out;
+  }
+
+  Future<void> _setStops(List<RouteStop> stops) async {
+    final legs = await _buildLegs(stops);
+    if (!mounted) return;
+    setState(() {
+      _stops = stops;
+      _legs = legs;
+    });
+    await _draw();
+  }
+
+  Future<void> _loadExisting() async {
+    final snapped = <RouteStop>[];
+    for (final s in _stops) {
+      try {
+        final r = await _router.snap(LatLng(s.lat, s.lng));
+        snapped.add(RouteStop(lat: r.point.latitude, lng: r.point.longitude, name: s.name));
+      } catch (_) {
+        snapped.add(s);
+      }
+    }
+    await _setStops(snapped);
+  }
+
+  /// Un toque en el mapa: se mueve a la calle más cercana y se traza el camino desde el punto anterior.
+  void _addAt(double lat, double lng) {
+    _enqueue(() async {
+      if (_stops.length >= _maxPoints) {
+        if (mounted) showMessage(context, 'Máximo $_maxPoints puntos por ruta.', error: true);
+        return;
+      }
+      final tapped = LatLng(lat, lng);
+      setState(() => _pending = tapped);
+      _draw();
+      try {
+        final snap = await _router.snap(tapped);
+        if (snap.distanceM > _maxSnapMeters) {
+          if (mounted) showMessage(context, 'No hay calles cerca de ese punto. Toca más cerca de una calle.', error: true);
+          return;
+        }
+        var leg = const <LatLng>[];
+        if (_stops.isNotEmpty) {
+          final prev = _ll(_stops.last);
+          if (RoadRouter.meters(prev, snap.point) < 5) {
+            if (mounted) showMessage(context, 'Ese punto ya está marcado.', error: true);
+            return;
+          }
+          leg = await _router.leg(prev, snap.point);
+        }
+        if (!mounted) return;
+        setState(() {
+          _stops = [..._stops, RouteStop(lat: snap.point.latitude, lng: snap.point.longitude)];
+          if (leg.isNotEmpty) _legs = [..._legs, leg];
+        });
+      } on RoadRouterException catch (e) {
+        if (mounted) showMessage(context, e.message, error: true);
+      } catch (_) {
+        if (mounted) showMessage(context, 'No pudimos ajustar el punto a la calle. Intenta de nuevo.', error: true);
+      } finally {
+        if (mounted) setState(() => _pending = null);
+        await _draw();
+      }
+    });
   }
 
   Future<void> _myPosition({required bool addPoint}) async {
@@ -156,7 +262,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
       setState(() => _located = true);
       final pos = await Geolocator.getCurrentPosition();
       await _map?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 17));
-      if (addPoint) _addAt(pos.latitude, pos.longitude);
+      if (addPoint) _addAt(pos.latitude, pos.longitude); // también se ajusta a la calle
     } catch (_) {
       if (mounted) showMessage(context, 'No pudimos obtener tu ubicación.', error: true);
     }
@@ -169,28 +275,24 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   // ───────────────────────────── puntos ─────────────────────────────
 
   Future<void> _rename(int i) async {
-    final c = TextEditingController(text: _stops[i].name);
+    if (i >= _stops.length) return;
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AppDialog(
-        icon: i == 0 ? AppIcons.locate : AppIcons.mapPin,
-        title: _label(i),
-        message: 'Nombre del lugar (opcional), por ejemplo "Mercado" o "Parque Central".',
-        child: TextField(controller: c, autofocus: true, maxLength: 60, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(hintText: 'Nombre de la parada')),
-        actions: [AppButton(label: 'Guardar', onPressed: () => Navigator.pop(ctx, c.text.trim()))],
-      ),
+      builder: (_) => _RenameDialog(icon: i == 0 ? AppIcons.locate : AppIcons.mapPin, title: _label(i), initial: _stops[i].name),
     );
-    c.dispose();
-    if (name == null || !mounted) return;
+    if (name == null || !mounted || i >= _stops.length) return;
     setState(() => _stops = [for (var k = 0; k < _stops.length; k++) k == i ? _stops[k].named(name) : _stops[k]]);
   }
 
-  void _remove(int i) => _set([..._stops]..removeAt(i));
+  void _remove(int i) => _enqueue(() async {
+        if (i >= _stops.length) return;
+        await _setStops([..._stops]..removeAt(i));
+      });
 
   Future<void> _clear() async {
     if (_stops.isEmpty) return;
     final ok = await confirm(context, title: '¿Borrar todos los puntos?', message: 'Tendrás que marcar la ruta otra vez.', confirmLabel: 'Borrar', danger: true);
-    if (ok) _set([]);
+    if (ok) _enqueue(() => _setStops(const []));
   }
 
   Future<void> _delete() async {
@@ -219,11 +321,16 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) return showMessage(context, 'Ponle un nombre a la ruta.', error: true);
+    if (_working > 0) return showMessage(context, 'Espera un momento, estamos ajustando los puntos a la calle.', error: true);
     if (_stops.length < 2) return showMessage(context, 'Marca al menos el inicio y el fin tocando el mapa.', error: true);
     setState(() => _busy = true);
     try {
       final repo = ref.read(ownerRepositoryProvider);
-      final saved = _editing ? await repo.updateRoute(widget.route!.dbId!, name: name, stops: _stops) : await repo.createRoute(name: name, stops: _stops);
+      // Además de los puntos se manda el camino por calle (simplificado) para que los pasajeros lo vean igual.
+      final path = [for (final p in RoadRouter.compact(_line)) [double.parse(p.latitude.toStringAsFixed(6)), double.parse(p.longitude.toStringAsFixed(6))]];
+      final saved = _editing
+          ? await repo.updateRoute(widget.route!.dbId!, name: name, stops: _stops, routePath: path)
+          : await repo.createRoute(name: name, stops: _stops, routePath: path);
       ref.invalidate(ownerRoutesProvider);
       ref.invalidate(unitsProvider);
       if (mounted) Navigator.of(context).pop(saved);
@@ -242,9 +349,9 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     final top = MediaQuery.paddingOf(context).top;
 
     final hint = _stops.isEmpty
-        ? 'Toca el mapa para marcar el INICIO de la ruta.'
+        ? 'Toca el mapa para marcar el INICIO. El punto se pega solo a la calle más cercana.'
         : _stops.length == 1
-            ? 'Ahora toca el mapa para agregar paradas. El último punto será el FIN.'
+            ? 'Ahora toca más adelante: la ruta seguirá las calles. El último punto será el FIN.'
             : 'Sigue tocando para agregar paradas. El último punto es el FIN.';
 
     return Scaffold(
@@ -306,7 +413,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          SizedBox(width: 36, child: (!_mapOn || !_ready) ? const MapLoader() : null),
+                          SizedBox(width: 36, child: (!_mapOn || !_ready || _working > 0) ? const MapLoader() : null),
                           if (_editing)
                             IconButton(
                               onPressed: _busy ? null : _delete,
@@ -375,7 +482,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        _MiniAction(icon: Icons.undo, label: 'Deshacer', onTap: _stops.isEmpty ? null : () => _set([..._stops]..removeLast())),
+                        _MiniAction(icon: Icons.undo, label: 'Deshacer', onTap: _stops.isEmpty ? null : () => _remove(_stops.length - 1)),
                         const SizedBox(width: 8),
                         _MiniAction(icon: AppIcons.trash, label: 'Borrar todo', onTap: _stops.isEmpty ? null : _clear),
                         const SizedBox(width: 12),
@@ -487,4 +594,42 @@ class _PointRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Diálogo para ponerle nombre a un punto. El controlador vive dentro del propio diálogo y se libera cuando este
+/// ya desapareció del todo (liberarlo justo al cerrar, mientras el diálogo aún se anima, causaba el error).
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.icon, required this.title, required this.initial});
+  final IconData icon;
+  final String title;
+  final String initial;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _c = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AppDialog(
+        icon: widget.icon,
+        title: widget.title,
+        message: 'Nombre del lugar (opcional), por ejemplo "Mercado" o "Parque Central".',
+        child: TextField(
+          controller: _c,
+          autofocus: true,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'Nombre de la parada'),
+          onSubmitted: (v) => Navigator.pop(context, v.trim()),
+        ),
+        actions: [AppButton(label: 'Guardar', onPressed: () => Navigator.pop(context, _c.text.trim()))],
+      );
 }

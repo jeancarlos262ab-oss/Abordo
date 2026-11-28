@@ -17,7 +17,7 @@ import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'owner_widgets.dart';
-import 'route_editor_page.dart';
+import 'route_access.dart';
 import 'unit_qr_page.dart';
 
 Future<void> _openForm(BuildContext context, {OwnerUnit? unit}) => showFormSheet<void>(
@@ -63,7 +63,7 @@ class _RoutesBlock extends ConsumerWidget {
   const _RoutesBlock();
 
   Future<void> _edit(BuildContext context, WidgetRef ref, [RouteInfo? route]) async {
-    await Navigator.of(context).push(RouteEditorPage.open(route: route));
+    await openRouteEditor(context, ref, route: route);
     ref.invalidate(ownerRoutesProvider);
   }
 
@@ -280,7 +280,7 @@ class _UnitFormState extends ConsumerState<_UnitForm> with SubmitMixin<_UnitForm
 
   Future<void> _pickRoute(int? v) async {
     if (v == _kNew) {
-      final saved = await Navigator.of(context).push(RouteEditorPage.open());
+      final saved = await openRouteEditor(context, ref);
       if (saved != null && mounted) setState(() {
             _routeId = saved.dbId;
             _manual = false;

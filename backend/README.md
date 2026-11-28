@@ -70,7 +70,7 @@ Todo bajo `/api`. Errores: `{ "error": { "code", "message", "details?" } }` con 
 | `GET/PUT /owner/settings` | dueño | CLABE y llaves de pey. Al guardar se verifican solas con pey; la respuesta trae `verification` |
 | `POST /owner/verification` | dueño | Reintenta la verificación ahora (normalmente se reintenta sola) |
 | `GET/POST/PATCH /owner/units` · `GET/POST/PATCH /owner/drivers` | dueño | Administración. Crear/editar exige cuenta verificada (`403 owner_not_verified`) |
-| `GET/POST/PATCH/DELETE /owner/routes` | dueño | Rutas con mapa: `points: [{ lat, lng, name? }]` en orden (primero = inicio, último = fin, el resto paradas; 2–60 puntos dentro de México). Crear/editar exige cuenta verificada. Las unidades se ligan con `routeId` |
+| `GET/POST/PATCH/DELETE /owner/routes` | dueño | Rutas con mapa: `points: [{ lat, lng, name? }]` en orden (primero = inicio, último = fin, el resto paradas; 2–60 puntos dentro de México). `routePath: [[lat, lng], …]` (opcional, hasta 5000) es el camino por calles que calcula la app; se guarda y se devuelve igual a todos (si se cambian los puntos sin mandarlo, se descarta y se usan los puntos). Crear/editar exige cuenta verificada. Las unidades se ligan con `routeId` |
 | `GET /owner/reports/summary?date=` · `GET /owner/charges?date=` | dueño | Cuadre e historial (día en hora de México) |
 | `POST /webhooks/pey` | pey | Estatus del cobro; verifica `x-pey-signature` (HMAC-SHA256 del cuerpo) |
 

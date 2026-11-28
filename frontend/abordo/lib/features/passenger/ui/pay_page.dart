@@ -17,7 +17,6 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/bottom_action_bar.dart';
 import '../../../core/widgets/bus_image.dart';
 import '../../../core/widgets/route_map.dart';
-import '../../../core/utils/route_path.dart';
 import '../../../core/widgets/ticket_card.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/pulse_dot.dart';
@@ -172,6 +171,8 @@ class _RouteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final path = charge.routePath;
+    if (path == null) return const SizedBox.shrink(); // la ruta aún no tiene recorrido: no se muestra mapa de ejemplo
     final p = context.palette;
     return Semantics(
       label: 'Mapa del camino de la ruta ${charge.route}',
@@ -179,7 +180,7 @@ class _RouteCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(Dimens.rXl),
         child: DecoratedBox(
           decoration: BoxDecoration(border: Border.all(color: p.border), borderRadius: BorderRadius.circular(Dimens.rXl)),
-          child: RouteMap(path: charge.routePath ?? RoutePath.demo, height: 300, caption: charge.route.isEmpty ? null : charge.route),
+          child: RouteMap(path: path, stops: charge.routeStops, height: 300, caption: charge.route.isEmpty ? null : charge.route),
         ),
       ),
     );

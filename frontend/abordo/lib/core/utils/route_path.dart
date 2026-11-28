@@ -6,7 +6,7 @@ class GeoPoint {
 }
 
 /// Recorrido de una ruta: la lista de puntos por donde pasa la unidad, en orden.
-/// El servidor puede mandarlo como `routePath: [[lat, lng], ...]`; si no llega, se usa [demo].
+/// El servidor lo manda como `routePath: [[lat, lng], ...]`; si no llega, la ruta simplemente no se dibuja.
 class RoutePath {
   const RoutePath(this.points);
 
@@ -26,17 +26,4 @@ class RoutePath {
 
   GeoPoint get start => points.first;
   GeoPoint get end => points.last;
-
-  /// Recorrido de ejemplo (Zócalo → Chapultepec, CDMX) para cuando la ruta aún no trae su trazo.
-  static const demo = RoutePath([
-    GeoPoint(19.43260, -99.13320),
-    GeoPoint(19.43340, -99.13720),
-    GeoPoint(19.43520, -99.14120),
-    GeoPoint(19.43510, -99.14500),
-    GeoPoint(19.43300, -99.15200),
-    GeoPoint(19.43000, -99.15900),
-    GeoPoint(19.42700, -99.16770),
-    GeoPoint(19.42400, -99.17500),
-    GeoPoint(19.42040, -99.18190),
-  ]);
 }

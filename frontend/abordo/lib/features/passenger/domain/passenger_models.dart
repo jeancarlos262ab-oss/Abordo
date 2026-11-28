@@ -1,3 +1,4 @@
+import '../../../core/utils/route_info.dart' show RouteStop;
 import '../../../core/utils/route_path.dart';
 
 class UnitInfo {
@@ -42,6 +43,7 @@ class Charge {
     this.qrPayload,
     this.paymentLink,
     this.routePath,
+    this.routeStops = const [],
   });
 
   factory Charge.fromJson(Map<String, dynamic> j) => Charge(
@@ -54,6 +56,10 @@ class Charge {
         qrPayload: j['qrPayload'] as String?,
         paymentLink: j['paymentLink'] as String?,
         routePath: RoutePath.fromJson(j['routePath']),
+        routeStops: [
+          for (final e in (j['stops'] as List? ?? const []))
+            if (e is Map<String, dynamic>) RouteStop.fromJson(e),
+        ],
       );
 
   final String id;
@@ -65,8 +71,11 @@ class Charge {
   final String? qrPayload;
   final String? paymentLink;
 
-  /// Trazo de la ruta (si el servidor lo manda); si no, el mapa usa un recorrido de ejemplo.
+  /// Trazo de la ruta (si el servidor lo manda); si no, no se muestra mapa.
   final RoutePath? routePath;
+
+  /// Inicio, paradas y fin que marcó el dueño (si el servidor los manda como `stops`).
+  final List<RouteStop> routeStops;
 
   bool get isFinal => status != ChargeStatus.pending;
 }

@@ -11,7 +11,9 @@ const toRoute = (r) =>
     active: r.active,
     units: Number(r.units ?? 0),
     stops: r.points.map((p, i) => ({ name: p.name ?? "", lat: p.lat, lng: p.lng, kind: kindOf(i, r.points.length) })),
-    routePath: r.points.map((p) => [p.lat, p.lng]), // el trazo que dibuja la app: [[lat, lng], ...]
+    // El trazo que dibuja la app: [[lat, lng], ...]. Es el camino por calles que calculó la app al marcar los puntos;
+    // en rutas viejas (sin trazo guardado) son los puntos unidos en línea recta.
+    routePath: r.route_path ?? r.points.map((p) => [p.lat, p.lng]),
   };
 
 const UNITS = "(SELECT count(*) FROM units u WHERE u.route_id = r.id AND u.active) AS units";
@@ -39,10 +41,21 @@ export function routesRepo(db) {
     async count(ownerId) {
       return Number(first(await db.query("SELECT count(*) AS n FROM routes WHERE owner_id = $1 AND active", [ownerId])).n);
     },
-    create: (ownerId, { name, points }) =>
-      one("INSERT INTO routes (owner_id, name, points) VALUES ($1,$2,$3::jsonb) RETURNING *", [ownerId, name, JSON.stringify(clean(points))]),
-    async update(id, { name, points }) {
-      await db.query("UPDATE routes SET name = COALESCE($1, name), points = COALESCE($2::jsonb, points) WHERE id = $3", [name ?? null, points ? JSON.stringify(clean(points)) : null, id]);
+    create: (ownerId, { name, points, routePath }) =>
+      one("INSERT INTO routes (owner_id, name, points, route_path) VALUES ($1,$2,$3::jsonb,$4::jsonb) RETURNING *", [
+        ownerId,
+        name,
+        JSON.stringify(clean(points)),
+        routePath ? JSON.stringify(routePath) : null,
+      ]),
+    async update(id, { name, points, routePath }) {
+      // Si cambian los puntos pero no llega un trazo nuevo, el trazo viejo ya no corresponde: se borra (y se usan los puntos).
+      // Si solo se renombra, el trazo se conserva.
+      const setPath = points !== undefined || routePath !== undefined;
+      await db.query(
+        "UPDATE routes SET name = COALESCE($1, name), points = COALESCE($2::jsonb, points), route_path = CASE WHEN $4::boolean THEN $5::jsonb ELSE route_path END WHERE id = $3",
+        [name ?? null, points ? JSON.stringify(clean(points)) : null, id, setPath, routePath ? JSON.stringify(routePath) : null],
+      );
       return this.findById(id);
     },
     /** Se "borra" apagándola; las unidades que la usaban conservan el nombre como texto. */

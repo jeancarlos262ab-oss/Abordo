@@ -166,4 +166,10 @@ export const MIGRATIONS = [
   ALTER TABLE units ADD COLUMN route_id INTEGER REFERENCES routes(id);   -- NULL: unidad con ruta escrita a mano (solo texto)
   CREATE INDEX idx_units_route ON units (route_id) WHERE route_id IS NOT NULL;
   `,
+
+  /* 7 · trazo por calles: la app lo calcula al marcar los puntos y aquí se guarda para que todos vean la misma ruta */
+  `
+  -- [[lat,lng], ...] siguiendo las calles. NULL (rutas viejas): se usan los puntos unidos en línea recta.
+  ALTER TABLE routes ADD COLUMN route_path JSONB;
+  `,
 ];

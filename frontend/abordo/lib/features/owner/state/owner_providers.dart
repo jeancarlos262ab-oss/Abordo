@@ -16,6 +16,10 @@ final settingsProvider = FutureProvider<OwnerSettings>((ref) {
   ref.watch(userIdProvider);
   return ref.watch(ownerRepositoryProvider).settings();
 });
+/// Pide cambiar de pestaña del dueño desde otra pantalla (0 Hoy, 1 Unidades, 2 Choferes, 3 Ajustes).
+/// El panel lo atiende y lo vuelve a poner en null.
+final ownerTabRequestProvider = StateProvider<int?>((_) => null);
+
 final unitsProvider = FutureProvider<List<OwnerUnit>>((ref) {
   ref.watch(userIdProvider);
   return ref.watch(ownerRepositoryProvider).units();

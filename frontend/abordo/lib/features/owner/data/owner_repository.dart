@@ -45,12 +45,20 @@ class OwnerRepository {
   // Rutas con mapa: el dueño marca inicio, paradas y fin.
   Future<List<RouteInfo>> routes() async => _list(await _api.get('/owner/routes'), 'routes', RouteInfo.fromJson);
 
-  Future<RouteInfo> createRoute({required String name, required List<RouteStop> stops}) async =>
-      RouteInfo.fromJson(await _api.post('/owner/routes', body: {'name': name, 'points': [for (final s in stops) s.toJson()]}));
+  /// [routePath] es el camino por calle (`[[lat, lng], ...]`) ya calculado en la app; el servidor debe guardarlo
+  /// y devolverlo como `routePath` para que todos vean la ruta siguiendo las calles.
+  Future<RouteInfo> createRoute({required String name, required List<RouteStop> stops, List<List<double>>? routePath}) async =>
+      RouteInfo.fromJson(await _api.post('/owner/routes', body: {
+        'name': name,
+        'points': [for (final s in stops) s.toJson()],
+        if (routePath != null) 'routePath': routePath,
+      }));
 
-  Future<RouteInfo> updateRoute(int id, {String? name, List<RouteStop>? stops}) async => RouteInfo.fromJson(await _api.patch('/owner/routes/$id', body: {
+  Future<RouteInfo> updateRoute(int id, {String? name, List<RouteStop>? stops, List<List<double>>? routePath}) async =>
+      RouteInfo.fromJson(await _api.patch('/owner/routes/$id', body: {
         if (name != null) 'name': name,
         if (stops != null) 'points': [for (final s in stops) s.toJson()],
+        if (routePath != null) 'routePath': routePath,
       }));
 
   Future<void> deleteRoute(int id) => _api.delete('/owner/routes/$id');
