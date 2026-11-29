@@ -54,10 +54,6 @@ class TodayTab extends ConsumerWidget {
         children: [
           _DayPicker(day: day, isToday: isToday),
           const SizedBox(height: 14),
-          if (isToday) ...[
-            const LiveSection(),
-            const SizedBox(height: 26),
-          ],
           OwnerAsync<DaySummary>(
             value: summary,
             onRetry: () => ref.invalidate(summaryProvider),

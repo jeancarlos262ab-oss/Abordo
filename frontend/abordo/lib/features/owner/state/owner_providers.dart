@@ -68,3 +68,9 @@ final historyProvider = FutureProvider.family<History, String>((ref, day) {
   ref.watch(userIdProvider);
   return ref.watch(ownerRepositoryProvider).history(day);
 });
+
+/// Filtro de las listas del dueño: todas, solo las que van en ruta (en turno) o solo las libres.
+enum OwnerFilter { all, busy, free }
+
+final unitsFilterProvider = StateProvider.autoDispose<OwnerFilter>((_) => OwnerFilter.all);
+final driversFilterProvider = StateProvider.autoDispose<OwnerFilter>((_) => OwnerFilter.all);

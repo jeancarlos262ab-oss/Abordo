@@ -23,6 +23,15 @@ const call = async (method, path, { token, body, at = base } = {}) => {
   return { status: res.status, body: res.status === 204 ? null : await res.json() };
 };
 
+/** Da de alta un chofer del dueño y le abre turno en la unidad (sin chofer en ruta no se puede pagar el pasaje). */
+const openShift = async (ownerToken, unitId, login, at = base) => {
+  const d = await call("POST", "/api/owner/drivers", { at, token: ownerToken, body: { name: `Chofer ${login}`, login, pin: "1234" } });
+  assert.equal(d.status, 201);
+  const token = (await call("POST", "/api/auth/login", { at, body: { login: d.body.login, secret: "1234", role: "driver" } })).body.token;
+  assert.equal((await call("POST", "/api/driver/shift", { at, token, body: { unitId } })).status, 201);
+  return token;
+};
+
 before(async () => {
   db = await createTestDatabase();
   server = createApp({ config, db, log: { error() {} } }).listen(0);
@@ -110,6 +119,17 @@ describe("flujo completo ABORDO", () => {
     assert.deepEqual(shift.body.totals, { count: 1, amountCents: 1200 });
   });
 
+  it("sin chofer en ruta no se puede pagar el pasaje, y la app lo sabe", async () => {
+    const other = (await call("POST", "/api/owner/units", { token: owner, body: { label: "Unidad 15", route: "Ruta 52", fareCents: 1200 } })).body;
+    const info = await call("GET", `/api/public/units/${other.code}`);
+    assert.deepEqual([info.body.inService, info.body.acceptsPayments], [false, false]);
+    const c = await call("POST", `/api/public/units/${other.code}/charges`, { body: {} });
+    assert.equal(c.status, 409);
+    assert.equal(c.body.error.code, "unit_not_in_service");
+    assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM charges WHERE unit_id = $1", [other.id])).rows[0].n, 0, "no debe quedar ningún cobro");
+    assert.equal((await call("GET", `/api/public/units/${unit.code}`)).body.inService, true);
+  });
+
   it("el dueño ve el cuadre del día", async () => {
     const s = await call("GET", "/api/owner/reports/summary", { token: owner });
     assert.equal(s.body.totalCents, 1200);
@@ -120,14 +140,16 @@ describe("flujo completo ABORDO", () => {
     assert.equal(h.body.total, 1);
   });
 
-  it("cierra turno y un cobro sin turno queda 'Sin chofer'", async () => {
+  it("al cerrar el turno la unidad deja de recibir pagos", async () => {
     const end = await call("DELETE", "/api/driver/shift", { token: driver });
     assert.equal(end.body.totals.amountCents, 1200);
+    const info = await call("GET", `/api/public/units/${unit.code}`);
+    assert.deepEqual([info.body.inService, info.body.acceptsPayments], [false, false]);
     const c = await call("POST", `/api/public/units/${unit.code}/charges`, { body: {} });
-    await call("GET", `/api/public/charges/${c.body.id}`);
+    assert.equal(c.status, 409);
+    assert.equal(c.body.error.code, "unit_not_in_service");
     const s = await call("GET", "/api/owner/reports/summary", { token: owner });
-    assert.equal(s.body.totalCents, 2400);
-    assert.ok(s.body.byDriver.some((d) => d.name === "Sin chofer"));
+    assert.equal(s.body.totalCents, 1200); // nada se cobró sin chofer
   });
 
   it("rechaza unidades inexistentes y desactivadas", async () => {
@@ -233,12 +255,13 @@ describe("concurrencia y bordes (Postgres)", () => {
 });
 
 describe("pasajero con cuenta", () => {
-  let owner, unit, pax;
+  let owner, unit, pax, drv;
 
   before(async () => {
     owner = (await call("POST", "/api/auth/register-owner", { body: { name: "Dueña Pax", login: "duenapax", secret: "contraseña-segura" } })).body.token;
     await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012180000000000031", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
     unit = (await call("POST", "/api/owner/units", { token: owner, body: { label: "Unidad 7", route: "Ruta 9", fareCents: 1500 } })).body;
+    drv = await openShift(owner, unit.id, "choferpax"); // sin chofer en ruta no se puede pagar
   });
 
   it("se registra, entra y no puede usar rutas de dueño ni chofer", async () => {
@@ -321,9 +344,6 @@ describe("pasajero con cuenta", () => {
 
   it("si el chofer termina su turno, el viaje del pasajero se cierra y queda libre para pagar otra vez", async () => {
     await db.query("UPDATE charges SET trip_finished_at = now() WHERE status = 'paid'"); // viajes de pruebas anteriores
-    await call("POST", "/api/owner/drivers", { token: owner, body: { name: "Chofer Turno", login: "choferturno", pin: "1234" } });
-    const drv = (await call("POST", "/api/auth/login", { body: { login: "choferturno", secret: "1234", role: "driver" } })).body.token;
-    assert.equal((await call("POST", "/api/driver/shift", { token: drv, body: { unitId: unit.id } })).status, 201);
 
     const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
     await call("GET", `/api/public/charges/${c.body.id}`); // el mock paga al instante
@@ -341,6 +361,19 @@ describe("pasajero con cuenta", () => {
     const item = (await call("GET", "/api/passenger/payments", { token: pax })).body.payments.find((p) => p.id === c.body.id);
     assert.equal(item.tripStatus, "finished");
     assert.equal(item.tripEndReason, "driver_shift_ended");
+    // sin chofer en ruta ya no se puede pagar otra vez...
+    assert.equal((await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} })).status, 409);
+    // ...hasta que un chofer vuelve a abrir turno
+    assert.equal((await call("POST", "/api/driver/shift", { token: drv, body: { unitId: unit.id } })).status, 201);
+  });
+
+  it("al cerrar el turno, un cobro pendiente vence y ya no se puede pagar", async () => {
+    const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
+    assert.equal(c.status, 201); // pendiente: nadie lo ha consultado, el mock aún no lo paga
+    assert.equal((await call("DELETE", "/api/driver/shift", { token: drv })).status, 200);
+    assert.equal((await call("GET", `/api/public/charges/${c.body.id}`)).body.status, "expired");
+    assert.equal((await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} })).status, 409);
+    assert.equal((await call("POST", "/api/driver/shift", { token: drv, body: { unitId: unit.id } })).status, 201); // vuelve a abrir para las siguientes pruebas
   });
 
   it("no se puede finalizar un viaje que no se pagó", async () => {
@@ -436,6 +469,8 @@ describe("verificación automática de dueños", () => {
     assert.equal(s.body.verification.status, "verified");
     const u = await call("POST", "/api/owner/units", { token: t, body: { label: "U1", route: "R1" } });
     assert.equal(u.status, 201);
+    assert.equal((await call("GET", `/api/public/units/${u.body.code}`)).body.acceptsPayments, false); // aún sin chofer en ruta
+    await openShift(t, u.body.id, "chofernuevo3");
     assert.equal((await call("GET", `/api/public/units/${u.body.code}`)).body.acceptsPayments, true);
   });
 
@@ -496,6 +531,7 @@ describe("verificación automática de dueños", () => {
       const t = await register("rutas", "Rutas Unidas", at);
       assert.equal((await call("PUT", "/api/owner/settings", { at, token: t, body: { clabe: CLABES[8], ...keys } })).body.verification.status, "verified");
       const unit = (await call("POST", "/api/owner/units", { at, token: t, body: { label: "U1", route: "R1" } })).body;
+      await openShift(t, unit.id, "choferrutas", at);
       assert.equal((await call("GET", `/api/public/units/${unit.code}`, { at })).body.acceptsPayments, true);
 
       peyUp = false; // pey se cae justo cuando el dueño cambia de CLABE
@@ -533,7 +569,11 @@ describe("anti-suplantación de ruta", () => {
     const token = (await call("POST", "/api/auth/register-owner", { at, body: { name, login, secret: "contraseña-segura" } })).body.token;
     assert.equal((await call("PUT", "/api/owner/settings", { at, token, body: { clabe, ...keys } })).body.verification.status, "verified");
     const codes = [];
-    for (let i = 1; i <= units; i++) codes.push((await call("POST", "/api/owner/units", { at, token, body: { label: `Unidad ${i}`, route: "Ruta 52" } })).body.code);
+    for (let i = 1; i <= units; i++) {
+      const u = (await call("POST", "/api/owner/units", { at, token, body: { label: `Unidad ${i}`, route: "Ruta 52" } })).body;
+      await openShift(token, u.id, `${login}c${i}`, at); // con chofer en ruta, para poder pagar
+      codes.push(u.code);
+    }
     return { token, codes };
   };
   /** Un pasajero (sin cuenta) paga un pasaje; devuelve el id del cobro ya pagado. */
@@ -639,7 +679,9 @@ describe("anti-suplantación de ruta", () => {
     try {
       const token = (await call("POST", "/api/auth/register-owner", { at, body: { name: "María García López", login: "anti6", secret: "contraseña-segura" } })).body.token;
       await call("PUT", "/api/owner/settings", { at, token, body: { businessName: "Transportes Oficiales Ruta 52", clabe: CLABES[16], ...keys } });
-      const code = (await call("POST", "/api/owner/units", { at, token, body: { label: "U1", route: "Ruta 52" } })).body.code;
+      const unit = (await call("POST", "/api/owner/units", { at, token, body: { label: "U1", route: "Ruta 52" } })).body;
+      const code = unit.code;
+      await openShift(token, unit.id, "choferanti6", at); // el titular solo se muestra si la unidad está en ruta y cobra
       assert.equal((await call("GET", `/api/public/units/${code}`, { at })).body.payeeName, "GARCIA LOPEZ MARIA");
     } finally { srv.close(); }
   });

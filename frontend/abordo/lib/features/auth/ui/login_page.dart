@@ -53,7 +53,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     // Sin teclado mide lo mismo que la de la pantalla de elegir rol (RoleSelectPage).
     final mascotH = keyboardOpen ? 150.0 : 230.0;
 
-    final roleTitle = switch (widget.role) { Role.driver => 'Chofer', Role.owner => 'Dueño', Role.passenger => null };
     final subtitle = _showLogin
         ? (_isDriver
             ? 'Entra a tu turno con el PIN que te dio tu dueño.'
@@ -115,18 +114,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             ],
                           ),
                         ),
-                        // Título del rol, hasta la derecha. El pasajero (usuario) no lleva ninguno.
-                        if (roleTitle != null) ...[
-                          const SizedBox(width: 12),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Text(roleTitle, style: text.titleMedium?.copyWith(color: p.text, fontWeight: FontWeight.w800)),
-                          ),
-                        ],
                       ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  // Más aire arriba de la mascota (con el teclado abierto se reduce para dejar sitio al formulario).
+                  SizedBox(height: keyboardOpen ? 12 : 36),
                   AnimatedSize(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOut,

@@ -61,6 +61,14 @@ export function chargesRepo(db) {
       );
       return r.rowCount ?? 0;
     },
+    /**
+     * El chofer cerró su turno: los cobros de ese turno que aún no se pagan ya no tienen a quién pagarle, así que vencen al instante.
+     * Si el pasajero ya había autorizado el pago en su banco, el webhook de pey todavía puede marcarlo como pagado (`pay` acepta 'expired').
+     */
+    async expirePendingForShift(shiftId) {
+      const r = await db.query("UPDATE charges SET status = 'expired', expires_at = LEAST(expires_at, now()) WHERE shift_id = $1 AND status = 'pending'", [shiftId]);
+      return r.rowCount ?? 0;
+    },
     /** Viaje en curso del pasajero: su último cobro pagado sin finalizar (pasadas [maxHours] h se da por terminado). */
     activeTripForPassenger: (passengerId, maxHours = 12) =>
       one(

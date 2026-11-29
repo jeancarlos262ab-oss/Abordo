@@ -37,7 +37,19 @@ class UnitsTab extends ConsumerWidget {
     // En vivo: qué unidades ya llevan chofer manejando y cobrando (se actualiza solo cada pocos segundos).
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
     final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
+    final filter = ref.watch(unitsFilterProvider);
+    bool busy(OwnerUnit u) => u.active && live.byUnit(u.id) != null;
+    bool free(OwnerUnit u) => u.active && live.byUnit(u.id) == null;
     return OwnerList<OwnerUnit>(
+        filterBar: (ctx, all) => OwnerFilterChips(
+          selected: filter,
+          onSelected: (f) => ref.read(unitsFilterProvider.notifier).state = f,
+          total: all.length,
+          busy: all.where(busy).length,
+          free: all.where(free).length,
+        ),
+        keep: (u) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(u) : free(u)),
+        filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ninguna unidad va en ruta ahora.' : 'No hay unidades libres ahora.',
         value: ref.watch(unitsProvider),
         onRefresh: () async => ref.invalidate(unitsProvider),
         emptyIcon: AppIcons.busOutlined,
@@ -221,7 +233,7 @@ class _UnitCardState extends State<_UnitCard> {
                         icon: AppIcons.mapPin,
                         label: 'Ubicación',
                         semanticLabel: 'Ver dónde va ${unit.label} en el mapa',
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitLocationPage(unit: unit))),
+                        onTap: () => Navigator.of(context).push(UnitLocationPage.route(unit: unit)),
                       ),
                     ],
                   ),

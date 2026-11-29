@@ -45,8 +45,7 @@ class PassengerAccountTab extends ConsumerWidget {
           onRetry: () => ref.invalidate(passengerProfileProvider),
           data: (profile) => _AccountSection(profile: profile, key: ValueKey('${profile.account?.phone}${profile.account?.bank}')),
         ),
-        const SizedBox(height: 24), // aire entre lo de arriba y la línea, para que no se vea pegado
-        const OwnerDivider(),
+        const SizedBox(height: 24),
         _LogoutRow(onTap: () => confirmLogout(context, ref)),
       ],
     );

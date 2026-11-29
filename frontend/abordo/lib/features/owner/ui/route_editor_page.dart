@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/services/map_style.dart';
 import '../../../core/services/road_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
@@ -63,17 +64,34 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
 
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
+  String? _style; // estilo en modo planeta
   bool _styleLoaded = false;
   bool _mapOn = false; // el mapa nativo se crea al terminar la transición de entrada
   bool _ready = false;
   bool _busy = false;
   bool _located = false;
+  CameraPosition? _keepCam; // cámara a conservar al cambiar de vista (el mapa se vuelve a crear)
   bool _is3d = false; // como en el mapa del pasajero se puede inclinar; empieza plano para marcar con precisión
   double get _tilt => _is3d ? _tilt3d : 0;
   int _gen = 0;
   Animation<double>? _anim;
 
   bool get _editing => widget.route != null;
+
+  @override
+  void initState() {
+    super.initState();
+    MapStyles.prefetch([for (final k in MapKind.values) k.style]);
+    _loadStyle();
+  }
+
+  /// Pide el estilo de la vista elegida con la proyección de planeta y recién entonces (re)carga el mapa.
+  Future<void> _loadStyle() async {
+    final kind = _kind;
+    final style = MapStyles.cached(kind.style) ?? await MapStyles.globe(kind.style);
+    if (!mounted || kind != _kind) return;
+    setState(() => _style = style);
+  }
 
   @override
   void didChangeDependencies() {
@@ -275,7 +293,18 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
 
   Future<void> _pickKind() async {
     final chosen = await pickMapKind(context, _kind);
-    if (chosen != null && chosen != _kind && mounted) setState(() => _kind = chosen);
+    if (chosen == null || chosen == _kind || !mounted) return;
+    // El mapa se vuelve a crear con la vista nueva (cambiarle el estilo en caliente a veces no cambiaba la vista).
+    final cam = _map?.cameraPosition;
+    setState(() {
+      if (cam != null) _keepCam = cam;
+      _kind = chosen;
+      _style = MapStyles.cached(chosen.style);
+      _map = null;
+      _styleLoaded = false;
+      _gen++;
+    });
+    _loadStyle();
   }
 
   Future<void> _toggle3d() async {
@@ -384,13 +413,15 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: p.field),
-                if (_mapOn)
+                if (_mapOn && _style != null)
                   MapLibreMap(
-                    styleString: _kind.style,
-                    initialCameraPosition: CameraPosition(
+                    key: ValueKey(_kind),
+                    styleString: _style!,
+                    minMaxZoomPreference: const MinMaxZoomPreference(0, 22), // se puede alejar hasta ver el planeta entero
+                    initialCameraPosition: _keepCam ?? CameraPosition(
                       target: _bounds == null ? (_stops.isEmpty ? _mexico : _ll(_stops.first)) : LatLng((_bounds!.southwest.latitude + _bounds!.northeast.latitude) / 2, (_bounds!.southwest.longitude + _bounds!.northeast.longitude) / 2),
                       zoom: _stops.isEmpty ? 4.5 : 12,
-                      tilt: _tilt,
+                      tilt: _stops.isEmpty ? 0 : _tilt,
                     ),
                     onMapCreated: (c) => _map = c,
                     onStyleLoadedCallback: _onStyleLoaded,

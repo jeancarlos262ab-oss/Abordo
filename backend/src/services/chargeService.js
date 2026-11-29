@@ -45,7 +45,11 @@ export function chargeService({ charges, units, routes, shifts, ownerService, pa
       if (!ownerService.canChargeWith(settings)) {
         throw new AppError(409, "unit_not_ready", "Esta unidad todavía no puede recibir pagos con CoDi.");
       }
+      // Sin chofer en ruta no hay a quién pagarle: el pasaje solo se puede pagar con un turno abierto en la unidad.
       const shift = await shifts.findOpenByUnit(unit.id);
+      if (!shift) {
+        throw new AppError(409, "unit_not_in_service", "Esta unidad no tiene chofer en ruta en este momento, así que todavía no puedes pagar el pasaje.");
+      }
       // Un pasajero con cuenta vinculada recibe el aviso en su banco aunque no escriba el celular.
       payerPhone ??= passengerId ? await passengerService.linkedPhone(passengerId) : undefined;
       const id = randomUUID();
@@ -60,7 +64,7 @@ export function chargeService({ charges, units, routes, shifts, ownerService, pa
         expiresAt,
       });
       const saved = await charges.insert({
-        id, ownerId: unit.ownerId, unitId: unit.id, shiftId: shift?.id ?? null, driverId: shift?.driverId ?? null,
+        id, ownerId: unit.ownerId, unitId: unit.id, shiftId: shift.id, driverId: shift.driverId,
         amountCents: unit.fareCents, peyRef: r.peyRef, qrPayload: r.qrPayload, payLink: r.payLink, expiresAt, passengerId,
       });
       return chargeView(saved, unit, unit.routeId ? await routes.findById(unit.routeId) : null);

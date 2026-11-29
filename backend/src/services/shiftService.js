@@ -85,6 +85,7 @@ export function shiftService({ shifts, units, charges, routes, positions, users,
       const summary = await snapshot(open);
       await shifts.end(open.id);
       await charges.endTripsForShift(open.id); // los pasajeros de este turno ven "el chofer terminó su turno" y quedan libres para pagar otra vez
+      await charges.expirePendingForShift(open.id); // cobros sin pagar de este turno: ya no hay chofer a quien pagarle
       await positions.remove(open.unitId); // al terminar el turno la unidad deja de verse en el mapa
       return summary;
     },

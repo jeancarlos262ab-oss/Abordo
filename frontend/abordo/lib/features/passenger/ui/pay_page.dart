@@ -330,9 +330,11 @@ class _PaidState extends State<_Paid> {
           ),
           const SizedBox(height: 8),
           Consumer(
-            builder: (context, ref, _) => TextButton(
+            builder: (context, ref, _) => AppButton(
+              label: 'Reportar: esta unidad no es de esta ruta',
+              icon: AppIcons.warningCircle,
+              kind: ButtonKind.secondary,
               onPressed: () => _report(context, ref),
-              child: Text('Reportar: esta unidad no es de esta ruta', style: text.bodyMedium?.copyWith(color: p.muted)),
             ),
           ),
         ],

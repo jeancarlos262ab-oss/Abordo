@@ -34,9 +34,18 @@ class _UnitEntryPageState extends State<UnitEntryPage> {
 
   void _goTo(String code) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ConfirmPage(code: code)));
 
+  bool _opening = false;
+
   Future<void> _scan() async {
-    final code = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const ScanPage()));
-    if (code != null && mounted) _goTo(code);
+    // Evita abrir la cámara dos veces con un doble toque (se encimaban las pantallas).
+    if (_opening) return;
+    _opening = true;
+    try {
+      final code = await ScanPage.open(context);
+      if (code != null && mounted) _goTo(code);
+    } finally {
+      _opening = false;
+    }
   }
 
   void _typed() {

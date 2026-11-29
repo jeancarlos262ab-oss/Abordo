@@ -14,32 +14,94 @@ import '../../../core/theme/app_icons.dart';
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
 
+  /// Abre la cámara. Entra con un fundido y NO desliza la pantalla anterior (así no se encima con la
+  /// cámara, que es una vista nativa y no sigue bien las transformaciones de la transición).
+  static Future<String?> open(BuildContext context) =>
+      Navigator.of(context).push<String>(_ScanRoute());
+
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
 
-class _ScanPageState extends State<ScanPage> {
+/// Ruta de la cámara: fundido simple y sin mover la pantalla de abajo.
+class _ScanRoute extends PageRouteBuilder<String> {
+  _ScanRoute()
+      : super(
+          opaque: true,
+          transitionDuration: const Duration(milliseconds: 260),
+          reverseTransitionDuration: const Duration(milliseconds: 200),
+          pageBuilder: (_, __, ___) => const ScanPage(),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut), child: child),
+        );
+
+  // La pantalla anterior se queda quieta (sin el desplazamiento a la izquierda del tema global).
+  @override
+  bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
+}
+
+class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   static const _side = 252.0;
   static const _align = -.25; // el visor queda un poco arriba del centro
 
   final _controller = MobileScannerController(formats: const [BarcodeFormat.qrCode], facing: CameraFacing.back);
   bool _handled = false;
   bool _invalid = false;
+  bool _locked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
 
-  void _onDetect(BarcodeCapture capture) {
+  // Al pedir el permiso de cámara la app pasa a segundo plano: al volver hay que encender la cámara
+  // otra vez, si no se queda en negro aunque ya esté concedido.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_handled) return;
+    if (state == AppLifecycleState.resumed) {
+      _start();
+    } else if (state == AppLifecycleState.paused) {
+      _stop();
+    }
+  }
+
+  Future<void> _start() async {
+    try {
+      await _controller.start();
+    } catch (_) {
+      // Ya estaba encendida, o el permiso sigue negado (el errorBuilder lo muestra).
+    }
+  }
+
+  Future<void> _stop() async {
+    try {
+      await _controller.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _onDetect(BarcodeCapture capture) async {
     if (_handled) return;
     for (final b in capture.barcodes) {
       final code = UnitCode.parse(b.rawValue ?? '');
       if (code != null) {
         _handled = true;
         HapticFeedback.mediumImpact();
-        Navigator.of(context).pop(code);
+        setState(() {
+          _locked = true;
+          _invalid = false;
+        });
+        // Un instante para que se vea el visor "cerrarse" sobre el código antes de salir.
+        await Future<void>.delayed(const Duration(milliseconds: 320));
+        if (mounted) Navigator.of(context).pop(code);
         return;
       }
     }
@@ -73,7 +135,7 @@ class _ScanPageState extends State<ScanPage> {
               ),
             ),
             IgnorePointer(child: CustomPaint(painter: _ScrimPainter(side: _side, align: _align))),
-            const Align(alignment: Alignment(0, _align), child: ScanFrame(size: _side)),
+            Align(alignment: const Alignment(0, _align), child: ScanFrame(size: _side, locked: _locked, scanning: false)),
             SafeArea(
               child: Align(
                 alignment: Alignment.topLeft,
@@ -108,12 +170,12 @@ class _ScanPageState extends State<ScanPage> {
                         children: [
                           Padding(
                             padding: const EdgeInsets.only(top: 1),
-                            child: Icon(_invalid ? AppIcons.warningCircle : AppIcons.scan, color: _invalid ? AppColors.danger : AppColors.ink, size: 22),
+                            child: Icon(_locked ? AppIcons.checkCircle : (_invalid ? AppIcons.warningCircle : AppIcons.scan), color: _invalid ? AppColors.danger : AppColors.ink, size: 22),
                           ),
                           const SizedBox(width: 10),
                           Flexible(
                             child: Text(
-                              _invalid ? 'Ese código no es de una unidad ABORDO. Intenta con otro.' : 'Apunta la cámara al código QR de la unidad.',
+                              _locked ? '¡Código leído!' : (_invalid ? 'Ese código no es de una unidad ABORDO. Intenta con otro.' : 'Apunta la cámara al código QR de la unidad.'),
                               textAlign: TextAlign.center,
                               style: text.titleMedium?.copyWith(color: AppColors.ink),
                             ),
@@ -127,11 +189,75 @@ class _ScanPageState extends State<ScanPage> {
                 ),
               ),
             ),
+            // Línea de escaneo: toda la pantalla, de arriba abajo y de regreso.
+            IgnorePointer(child: _SweepLine(active: !_locked)),
           ],
         ),
       ),
     );
   }
+}
+
+/// Línea delgada y sólida que recorre la pantalla completa de arriba a abajo y de abajo a arriba.
+class _SweepLine extends StatefulWidget {
+  const _SweepLine({required this.active});
+  final bool active;
+
+  @override
+  State<_SweepLine> createState() => _SweepLineState();
+}
+
+class _SweepLineState extends State<_SweepLine> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_SweepLine old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (!widget.active || MediaQuery.disableAnimationsOf(context)) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.active) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) => CustomPaint(painter: _SweepPainter(Curves.easeInOut.transform(_c.value)), size: Size.infinite),
+    );
+  }
+}
+
+class _SweepPainter extends CustomPainter {
+  const _SweepPainter(this.t);
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = (size.height - 2) * t;
+    canvas.drawRect(Rect.fromLTWH(0, y, size.width, 2), Paint()..color = AppColors.rose);
+  }
+
+  @override
+  bool shouldRepaint(_SweepPainter old) => old.t != t;
 }
 
 /// Botón secundario pensado para el panel oscuro de la cámara (no depende del tema del teléfono).

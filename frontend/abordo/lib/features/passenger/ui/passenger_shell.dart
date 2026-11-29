@@ -347,15 +347,14 @@ class _HistoryTab extends ConsumerWidget {
             children: [
               OwnerListHeader(title: '${h.items.length} ${h.items.length == 1 ? 'pasaje' : 'pasajes'}', subtitle: 'Este mes llevas ${Money.format(h.monthCents)}.'),
               const SizedBox(height: 10),
+              // Igual que "Cobros del día" del dueño: filas abiertas separadas solo por una línea fina.
               for (var i = 0; i < h.items.length; i++) ...[
-                if (i > 0) const SizedBox(height: 12),
-                OwnerItemBox(
-                  child: InkWell(
-                    onTap: h.items[i].status == ChargeStatus.paid
-                        ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripStatusPage(chargeId: h.items[i].id)))
-                        : null,
-                    child: _PaymentRow(item: h.items[i], text: text, muted: p.muted),
-                  ),
+                if (i > 0) const OwnerDivider(),
+                InkWell(
+                  onTap: h.items[i].status == ChargeStatus.paid
+                      ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripStatusPage(chargeId: h.items[i].id)))
+                      : null,
+                  child: _PaymentRow(item: h.items[i], text: text, muted: p.muted),
                 ),
               ],
             ],

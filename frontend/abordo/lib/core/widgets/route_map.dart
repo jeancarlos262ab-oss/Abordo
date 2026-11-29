@@ -14,6 +14,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../network/api_exception.dart';
+import '../services/map_style.dart';
 import '../services/road_router.dart';
 import '../state/live_buses_provider.dart';
 import '../state/routes_provider.dart';
@@ -115,19 +116,54 @@ class RouteMap extends StatefulWidget {
 class _RouteMapState extends State<RouteMap> {
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
+  String? _style; // el estilo en modo planeta (se pide antes de crear el mapa)
   bool _ready = false;
   bool _styleLoaded = false;
   bool _is3d = true;
   bool _located = false;
+  CameraPosition? _keepCam; // cámara a conservar al cambiar de vista (el mapa se vuelve a crear)
+  bool _flattened = false; // se aplanó la inclinación para que se vea el planeta al alejar
   int _gen = 0; // evita que dos redibujados seguidos se mezclen
   final _bus = BusLayer();
   String? _followId;
+
+  // Dedos sobre el mapa: mientras hay alguno, la cámara de "seguir" se queda quieta para que el zoom y el giro
+  // funcionen. Si arrastras con UN dedo (mover el mapa), se deja de seguir, como en cualquier app de mapas.
+  int _pointers = 0;
+  int _maxPointers = 0;
+  Offset? _downAt;
+  bool _panned = false;
+  bool get _touching => _pointers > 0;
+
+  void _pointerDown(PointerDownEvent e) {
+    _pointers++;
+    if (_pointers > _maxPointers) _maxPointers = _pointers;
+    if (_pointers == 1) {
+      _downAt = e.position;
+      _panned = false;
+    }
+  }
+
+  void _pointerMove(PointerMoveEvent e) {
+    final d = _downAt;
+    if (_pointers == 1 && d != null && (e.position - d).distance > 14) _panned = true;
+  }
+
+  void _pointerUp(PointerEvent e) {
+    if (_pointers > 0) _pointers--;
+    if (_pointers > 0) return;
+    if (_followId != null && _maxPointers == 1 && _panned) setState(() => _followId = null);
+    _maxPointers = 0;
+    _downAt = null;
+  }
 
   @override
   void initState() {
     super.initState();
     _followId = widget.followBusId;
     _bus.onFrame = _onBusFrame;
+    MapStyles.prefetch([for (final k in MapKind.values) k.style]);
+    _loadStyle();
   }
 
   @override
@@ -138,16 +174,16 @@ class _RouteMapState extends State<RouteMap> {
 
   /// La cámara va pegada al bus seguido (y gira para que el frente del bus apunte hacia arriba).
   void _onBusFrame(String id, double lat, double lng, double heading) {
-    if (_followId != id) return;
+    if (_followId != id || _touching) return; // con los dedos encima (zoom, giro…) la cámara no pelea contigo
     final cam = _map?.cameraPosition;
     _map?.moveCamera(CameraUpdate.newCameraPosition(
-      CameraPosition(target: LatLng(lat, lng), zoom: cam?.zoom ?? 16.5, bearing: heading, tilt: cam?.tilt ?? _tilt),
+      CameraPosition(target: LatLng(lat, lng), zoom: cam?.zoom ?? 19, bearing: heading, tilt: cam?.tilt ?? _tilt),
     ));
   }
 
   void _startFollow() {
     final z = _map?.cameraPosition?.zoom ?? 0;
-    if (z < 16) _map?.animateCamera(CameraUpdate.zoomTo(16.5));
+    if (z < 18) _map?.animateCamera(CameraUpdate.zoomTo(19)); // de cerca el bus se ve a su escala real
   }
 
   void _toggleFollow() {
@@ -314,7 +350,25 @@ class _RouteMapState extends State<RouteMap> {
 
   Future<void> _toggle3d() async {
     setState(() => _is3d = !_is3d);
-    await _map?.animateCamera(CameraUpdate.tiltTo(_tilt));
+    _flattened = false;
+    final z = _map?.cameraPosition?.zoom ?? 99;
+    await _map?.animateCamera(CameraUpdate.tiltTo(z < _globeZoom ? 0 : _tilt));
+  }
+
+  /// Por debajo de este zoom la Tierra se ve como planeta: con la cámara inclinada se vería recortada, así que se aplana.
+  static const _globeZoom = 5.0;
+
+  void _globeTilt(CameraPosition cam) {
+    if (_followId != null || _touching) return;
+    if (cam.zoom < _globeZoom) {
+      if (cam.tilt > 1) {
+        _flattened = true;
+        _map?.animateCamera(CameraUpdate.tiltTo(0));
+      }
+    } else if (_flattened) {
+      _flattened = false;
+      if (_is3d && cam.tilt < 1) _map?.animateCamera(CameraUpdate.tiltTo(_tilt3d));
+    }
   }
 
   Future<void> _goToMe() async {
@@ -333,23 +387,55 @@ class _RouteMapState extends State<RouteMap> {
     }
   }
 
+  /// Pide el estilo de la vista elegida con la proyección de planeta y recién entonces (re)carga el mapa.
+  Future<void> _loadStyle() async {
+    final kind = _kind;
+    final style = MapStyles.cached(kind.style) ?? await MapStyles.globe(kind.style);
+    if (!mounted || kind != _kind) return;
+    setState(() => _style = style);
+  }
+
+  /// Cambiar de vista vuelve a crear el mapa (en vez de cambiarle el estilo "en caliente", que a veces se quedaba en la
+  /// vista anterior o perdía las rutas): se guarda la cámara, se quita el mapa viejo y se crea el nuevo en el mismo sitio.
   Future<void> _pickKind() async {
     final chosen = await pickMapKind(context, _kind);
-    if (chosen != null && chosen != _kind && mounted) setState(() => _kind = chosen);
+    if (chosen == null || chosen == _kind || !mounted) return;
+    final cam = _map?.cameraPosition;
+    setState(() {
+      if (cam != null) _keepCam = cam;
+      _kind = chosen;
+      _style = MapStyles.cached(chosen.style); // ya lista si se precargó; si no, se espera un momento
+      _map = null;
+      _styleLoaded = false;
+      _flattened = false;
+      _gen++;
+    });
+    _loadStyle();
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final text = Theme.of(context).textTheme;
-    final map = MapLibreMap(
-      styleString: _kind.style,
-      initialCameraPosition: CameraPosition(target: _center, zoom: _bounds == null ? (widget.buses.isEmpty ? 4.5 : 15) : 12, tilt: _tilt),
+    final Widget map = _style == null
+        ? const SizedBox.shrink()
+        : MapLibreMap(
+      key: ValueKey(_kind),
+      styleString: _style!,
+      initialCameraPosition: _keepCam ??
+          CameraPosition(
+            target: _center,
+            zoom: _bounds == null ? (widget.buses.isEmpty ? 4.5 : 15) : 12,
+            tilt: _bounds == null && widget.buses.isEmpty ? 0 : _tilt, // sin rutas se ve el país/planeta: sin inclinar
+          ),
+      minMaxZoomPreference: const MinMaxZoomPreference(0, 22), // se puede alejar hasta ver el planeta entero
       onMapCreated: (c) => _map = c,
       onStyleLoadedCallback: _onStyleLoaded,
       onCameraIdle: () {
-        final z = _map?.cameraPosition?.zoom;
-        if (z != null) _bus.setZoom(z);
+        final cam = _map?.cameraPosition;
+        if (cam == null) return;
+        _bus.setZoom(cam.zoom);
+        _globeTilt(cam);
       },
       compassEnabled: false, // la brújula está entre los botones laterales
       myLocationEnabled: _located,
@@ -368,7 +454,13 @@ class _RouteMapState extends State<RouteMap> {
         fit: StackFit.expand,
         children: [
           ColoredBox(color: p.field),
-          map,
+          Listener(
+            onPointerDown: _pointerDown,
+            onPointerMove: _pointerMove,
+            onPointerUp: _pointerUp,
+            onPointerCancel: _pointerUp,
+            child: map,
+          ),
           if (widget.showLoader && !_ready) Positioned(right: 14, top: widget.loaderTop, child: const MapLoader()),
           if (widget.caption != null)
             Positioned(

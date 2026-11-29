@@ -7,7 +7,7 @@ import { phoneMx, validate, wrap } from "../lib/http.js";
 const code = z.object({ code: z.string().regex(/^\d{4,8}$/, "Código de la unidad inválido") });
 
 /** Endpoints del pasajero: no requieren cuenta. */
-export function publicRoutes({ units, routes, positions, ownerService, chargeService, trustService, optionalAuth }) {
+export function publicRoutes({ units, routes, positions, shifts, ownerService, chargeService, trustService, optionalAuth }) {
   const r = Router();
   const limiter = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, skip: () => process.env.NODE_ENV === "test" });
 
@@ -36,11 +36,13 @@ export function publicRoutes({ units, routes, positions, ownerService, chargeSer
     const u = await units.findByCode(req.valid.params.code);
     if (!u?.active) throw notFound("No encontramos esa unidad. Revisa el número.");
     const payee = await ownerService.payee(u.ownerId);
-    const acceptsPayments = payee.canCharge && !u.suspended;
+    // `inService`: hay un chofer con turno abierto en la unidad. Sin él no se puede pagar el pasaje.
+    const inService = !!(await shifts.findOpenByUnit(u.id));
+    const acceptsPayments = payee.canCharge && !u.suspended && inService;
     // `payeeName`: el titular que confirmó pey (NO el nombre que el dueño escribió). Con él el pasajero puede notar a tiempo
     // que la unidad cobra a nombre de alguien que no es de la ruta.
     const route = u.routeId ? await routes.findById(u.routeId) : null;
-    res.json({ code: u.code, label: u.label, route: u.route, routePath: route?.routePath, stops: route?.stops, fareCents: u.fareCents, acceptsPayments, payeeName: acceptsPayments ? payee.holder : null });
+    res.json({ code: u.code, label: u.label, route: u.route, routePath: route?.routePath, stops: route?.stops, fareCents: u.fareCents, acceptsPayments, inService, payeeName: acceptsPayments ? payee.holder : null });
   }));
 
   r.post(

@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/state_views.dart';
+import '../state/owner_providers.dart';
 
 /// Tonos del panel del dueño. La idea: el contenido vive directo sobre el fondo de la pantalla
 /// (nada de tarjetas blancas); lo que necesita destacar usa una superficie de tinta oscura.
@@ -509,7 +510,17 @@ class OwnerList<T> extends StatelessWidget {
     required this.emptyMessage,
     required this.addLabel,
     required this.onAdd,
+    this.filterBar,
+    this.keep,
+    this.filteredEmptyMessage = 'Ninguno coincide con este filtro.',
   });
+
+  /// Filtros (p. ej. [OwnerFilterChips]) bajo el encabezado, con la lista completa para contar.
+  final Widget Function(BuildContext context, List<T> all)? filterBar;
+
+  /// Qué elementos se muestran con el filtro actual (null = todos).
+  final bool Function(T item)? keep;
+  final String filteredEmptyMessage;
 
   final AsyncValue<List<T>> value;
   final Future<void> Function() onRefresh;
@@ -519,6 +530,27 @@ class OwnerList<T> extends StatelessWidget {
   final String emptyMessage;
   final String addLabel;
   final VoidCallback onAdd;
+
+  List<Widget> _rows(BuildContext context, List<T> shown) {
+    if (shown.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 12),
+          child: Text(
+            filteredEmptyMessage,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.palette.muted),
+          ),
+        ),
+      ];
+    }
+    return [
+      for (var i = 0; i < shown.length; i++) ...[
+        if (i > 0) const SizedBox(height: 12),
+        OwnerItemBox(child: itemBuilder(context, shown[i])),
+      ],
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -540,11 +572,12 @@ class OwnerList<T> extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(Dimens.pagePadding, 0, Dimens.pagePadding, 110),
                     children: [
                       header(context, items),
-                      const SizedBox(height: 10),
-                      for (var i = 0; i < items.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 12),
-                        OwnerItemBox(child: itemBuilder(context, items[i])),
+                      if (filterBar != null) ...[
+                        const SizedBox(height: 12),
+                        filterBar!(context, items),
                       ],
+                      const SizedBox(height: 10),
+                      ..._rows(context, keep == null ? items : [for (final i in items) if (keep!(i)) i]),
                     ],
                   ),
                 ),
@@ -567,6 +600,78 @@ class OwnerList<T> extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+
+/// Fichas para filtrar una lista del dueño: "Todas", "En ruta" y "Libres", cada una con su cantidad.
+class OwnerFilterChips extends StatelessWidget {
+  const OwnerFilterChips({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+    required this.total,
+    required this.busy,
+    required this.free,
+  });
+
+  final OwnerFilter selected;
+  final ValueChanged<OwnerFilter> onSelected;
+  final int total;
+  final int busy;
+  final int free;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    Widget chip(OwnerFilter f, String label, int n, IconData icon) {
+      final on = selected == f;
+      final fg = on ? context.buttonFg : context.inkColor;
+      return Semantics(
+        button: true,
+        selected: on,
+        label: '$label, $n',
+        excludeSemantics: true,
+        child: Material(
+          color: on ? context.buttonBg : Colors.transparent,
+          shape: StadiumBorder(side: on ? BorderSide.none : BorderSide(color: context.inkColor, width: 1.2)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onSelected(f);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 40),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 16, color: fg),
+                    const SizedBox(width: 6),
+                    Text('$label  $n', style: text.labelLarge?.copyWith(color: fg)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          chip(OwnerFilter.all, 'Todos', total, AppIcons.checklist),
+          const SizedBox(width: 8),
+          chip(OwnerFilter.busy, 'En ruta', busy, AppIcons.bus),
+          const SizedBox(width: 8),
+          chip(OwnerFilter.free, 'Libres', free, AppIcons.circleEmpty),
+        ],
+      ),
     );
   }
 }

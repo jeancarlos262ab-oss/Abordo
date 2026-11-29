@@ -3,10 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
-import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
@@ -48,9 +48,7 @@ class _AssignmentModeCardState extends ConsumerState<AssignmentModeCard> {
     final settings = ref.watch(settingsProvider).valueOrNull;
     final current = _pending ?? settings?.assignmentMode ?? 'driver_choice';
     final assigns = current == 'owner_assigns';
-    return AppCard(
-      shadow: false,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+    return _FullWidthStrip(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -63,12 +61,22 @@ class _AssignmentModeCardState extends ConsumerState<AssignmentModeCard> {
             style: text.bodySmall?.copyWith(color: muted),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _ModeOption(label: 'El chofer escoge', icon: AppIcons.user, selected: !assigns, onTap: () => _set('driver_choice'))),
-              const SizedBox(width: 10),
-              Expanded(child: _ModeOption(label: 'Yo la asigno', icon: AppIcons.bus, selected: assigns, onTap: () => _set('owner_assigns'))),
-            ],
+          // Selector de dos opciones pegadas en el centro, dentro de un mismo contorno negro; la activa va en negro.
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(color: context.inkColor, width: 1.5),
+            ),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _ModeOption(label: 'El chofer escoge', icon: AppIcons.user, selected: !assigns, onTap: () => _set('driver_choice'))),
+                  Expanded(child: _ModeOption(label: 'Yo la asigno', icon: AppIcons.bus, selected: assigns, onTap: () => _set('owner_assigns'))),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -86,18 +94,14 @@ class _ModeOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final fg = selected ? context.buttonFg : context.inkColor;
     return Semantics(
       button: true,
       selected: selected,
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: selected ? context.inkAt(.08) : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Dimens.rMd),
-          side: BorderSide(color: selected ? context.inkColor : context.inkAt(.25), width: selected ? 1.6 : 1),
-        ),
-        clipBehavior: Clip.antiAlias,
+        color: selected ? context.buttonBg : Colors.transparent,
         child: InkWell(
           onTap: selected
               ? null
@@ -105,19 +109,49 @@ class _ModeOption extends StatelessWidget {
                   HapticFeedback.selectionClick();
                   onTap();
                 },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(selected ? AppIcons.checkCircle : icon, size: 18, color: context.inkColor),
-                const SizedBox(width: 7),
-                Flexible(child: Text(label, style: text.labelLarge?.copyWith(color: context.inkColor), textAlign: TextAlign.center, maxLines: 2)),
-              ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(selected ? AppIcons.checkCircle : icon, size: 18, color: fg),
+                  const SizedBox(width: 7),
+                  Flexible(child: Text(label, style: text.labelLarge?.copyWith(color: fg), textAlign: TextAlign.center, maxLines: 2)),
+                ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Franja rosa (un poco más oscura que el fondo), sin esquinas redondeadas ni borde, pegada a los lados de la ventana (se sale del margen
+/// de la pantalla). El contenido queda alineado con el margen normal de la página.
+class _FullWidthStrip extends StatelessWidget {
+  const _FullWidthStrip({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context).width;
+    // Rosa un poco más oscuro que el fondo de la pantalla (a medio camino hacia el rosa de los botones).
+    final fill = context.isDarkTheme ? context.palette.card : Color.lerp(context.palette.background, AppColors.roseButton, .5)!;
+    final strip = ColoredBox(
+      color: fill,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Dimens.pagePadding, vertical: 16),
+        child: child,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (!c.hasBoundedWidth || c.maxWidth <= 0 || c.maxWidth >= screen) return strip;
+        return FractionallySizedBox(widthFactor: screen / c.maxWidth, child: strip);
+      },
     );
   }
 }

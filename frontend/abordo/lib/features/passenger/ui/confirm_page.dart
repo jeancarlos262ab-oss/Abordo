@@ -173,7 +173,14 @@ class _ConfirmPageState extends ConsumerState<ConfirmPage> with SubmitMixin<Conf
                 children: [
                   Icon(AppIcons.info, color: p.danger),
                   const SizedBox(width: 12),
-                  Expanded(child: Text('Esta unidad todavía no recibe pagos con CoDi. Paga en efectivo con el chofer.', style: text.bodyLarge)),
+                  Expanded(
+                    child: Text(
+                      u.inService
+                          ? 'Esta unidad todavía no recibe pagos con CoDi. Paga en efectivo con el chofer.'
+                          : 'Esta unidad no tiene chofer en ruta en este momento, así que todavía no puedes pagar el pasaje. Intenta de nuevo cuando esté en servicio.',
+                      style: text.bodyLarge,
+                    ),
+                  ),
                 ],
               ),
             )

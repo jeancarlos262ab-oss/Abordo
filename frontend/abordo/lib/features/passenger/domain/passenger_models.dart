@@ -2,7 +2,7 @@ import '../../../core/utils/route_info.dart' show RouteStop;
 import '../../../core/utils/route_path.dart';
 
 class UnitInfo {
-  const UnitInfo({required this.code, required this.label, required this.route, required this.fareCents, required this.acceptsPayments, this.payeeName});
+  const UnitInfo({required this.code, required this.label, required this.route, required this.fareCents, required this.acceptsPayments, this.inService = true, this.payeeName});
 
   factory UnitInfo.fromJson(Map<String, dynamic> j) => UnitInfo(
         code: j['code'] as String,
@@ -10,6 +10,7 @@ class UnitInfo {
         route: j['route'] as String,
         fareCents: j['fareCents'] as int,
         acceptsPayments: j['acceptsPayments'] as bool,
+        inService: j['inService'] as bool? ?? true,
         payeeName: j['payeeName'] as String?,
       );
 
@@ -18,6 +19,9 @@ class UnitInfo {
   final String route;
   final int fareCents;
   final bool acceptsPayments;
+
+  /// Hay un chofer con turno abierto en la unidad. Sin él no se puede pagar el pasaje.
+  final bool inService;
 
   /// Titular que confirmó pey: a nombre de quién se cobra. Sirve para que el pasajero note una unidad que no es de la ruta.
   final String? payeeName;

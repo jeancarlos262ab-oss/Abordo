@@ -11,6 +11,7 @@ import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../utils/motion.dart';
 import '../utils/route_path.dart';
+import '../services/map_style.dart';
 import 'route_map.dart' show MapLoader;
 
 /// Mapa vectorial con inclinación 3D (edificios en relieve) que muestra el recorrido de una ruta
@@ -49,6 +50,15 @@ class _RouteMap3DState extends State<RouteMap3D> {
   Timer? _spin;
   double _bearing = 20;
   bool _ready = false;
+  String? _style; // estilo en modo planeta
+
+  @override
+  void initState() {
+    super.initState();
+    MapStyles.globe(RouteMap3D.styleUrl).then((s) {
+      if (mounted) setState(() => _style = s);
+    });
+  }
 
   LatLng _ll(GeoPoint p) => LatLng(p.lat, p.lng);
 
@@ -108,8 +118,10 @@ class _RouteMap3DState extends State<RouteMap3D> {
         fit: StackFit.expand,
         children: [
           ColoredBox(color: p.field),
+          if (_style != null)
           MapLibreMap(
-            styleString: RouteMap3D.styleUrl,
+            styleString: _style!,
+            minMaxZoomPreference: const MinMaxZoomPreference(0, 22),
             initialCameraPosition: CameraPosition(target: _center, zoom: _zoom, tilt: widget.tilt, bearing: _bearing),
             onMapCreated: (c) => _map = c,
             onStyleLoadedCallback: _onStyleLoaded,

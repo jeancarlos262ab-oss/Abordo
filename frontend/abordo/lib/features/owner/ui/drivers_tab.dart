@@ -17,6 +17,7 @@ import '../state/owner_providers.dart';
 import 'assign_widgets.dart';
 import 'live_board.dart';
 import 'owner_widgets.dart';
+import 'unit_location_page.dart';
 
 Future<void> _openForm(BuildContext context, {DriverItem? driver}) => showFormSheet<void>(
       context,
@@ -32,7 +33,19 @@ class DriversTab extends ConsumerWidget {
     // En vivo: quién ya está manejando y cobrando (se actualiza solo cada pocos segundos).
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
     final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
+    final filter = ref.watch(driversFilterProvider);
+    bool busy(DriverItem d) => live.byDriver(d.id) != null;
+    bool free(DriverItem d) => d.active && live.byDriver(d.id) == null;
     return OwnerList<DriverItem>(
+        filterBar: (ctx, all) => OwnerFilterChips(
+          selected: filter,
+          onSelected: (f) => ref.read(driversFilterProvider.notifier).state = f,
+          total: all.length,
+          busy: all.where(busy).length,
+          free: all.where(free).length,
+        ),
+        keep: (d) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(d) : free(d)),
+        filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ningún chofer está en ruta ahora.' : 'No hay choferes libres ahora.',
         value: ref.watch(driversProvider),
         onRefresh: () async => ref.invalidate(driversProvider),
         emptyIcon: AppIcons.groupsOutlined,
@@ -63,8 +76,9 @@ class DriversTab extends ConsumerWidget {
   }
 }
 
-/// Chofer como fila abierta: avatar con iniciales, nombre y usuario, el interruptor de acceso a la
-/// derecha y, debajo, las acciones. Sin tarjeta: solo el fondo y una línea fina entre filas.
+/// Tarjeta de chofer (el contorno lo pone [OwnerList]): arriba avatar, nombre, usuario e interruptor de
+/// acceso; luego su estado (y lo cobrado si está en turno), la unidad asignada y, tras una línea fina,
+/// las acciones a todo el ancho.
 class _DriverRow extends ConsumerStatefulWidget {
   const _DriverRow({required this.driver, this.shift, this.ownerAssigns = false});
   final DriverItem driver;
@@ -108,22 +122,19 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Quién es: avatar, nombre y usuario; el acceso a la app se enciende o apaga a la derecha.
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                InitialsAvatar(name: d.name, size: 56, active: d.active),
+                InitialsAvatar(name: d.name, size: 52, active: d.active),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(d.name, style: text.headlineSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      Text(d.name, style: text.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 2),
                       Text('@${d.login}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 6),
-                      StateTag(
-                        label: !d.active ? 'Sin acceso' : (widget.shift == null ? 'Puede cobrar' : 'En turno · ${widget.shift!.unitLabel} · ${Money.format(widget.shift!.amountCents)}'),
-                        on: d.active && widget.shift != null,
-                      ),
                     ],
                   ),
                 ),
@@ -134,30 +145,63 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
                 ),
               ],
             ),
-            if (widget.ownerAssigns && d.active) ...[
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.only(left: 70),
-                child: AssignStrip(
-                  label: 'UNIDAD ASIGNADA',
-                  value: d.assignedUnit == null ? 'Sin unidad asignada' : '${d.assignedUnit!.label} · ${d.assignedUnit!.route}',
-                  assigned: d.assignedUnit != null,
-                  actionLabel: d.assignedUnit == null ? 'Asignar unidad' : 'Cambiar unidad',
-                  onAction: () => openAssignUnitSheet(context, d),
+            const SizedBox(height: 14),
+            // Estado de hoy: etiqueta a la izquierda y, si está en turno, lo que lleva cobrado a la derecha.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: StateTag(
+                      label: !d.active ? 'Sin acceso' : (widget.shift == null ? 'Puede cobrar' : 'En turno · ${widget.shift!.unitLabel}'),
+                      on: d.active && widget.shift != null,
+                    ),
+                  ),
                 ),
+                if (widget.shift != null) ...[
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(Money.format(widget.shift!.amountCents), style: tabular(text.titleLarge)),
+                      Text('cobrado en el turno', style: text.labelSmall?.copyWith(color: muted)),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+            if (widget.ownerAssigns && d.active) ...[
+              const SizedBox(height: 14),
+              AssignStrip(
+                label: 'UNIDAD ASIGNADA',
+                value: d.assignedUnit == null ? 'Sin unidad asignada' : '${d.assignedUnit!.label} · ${d.assignedUnit!.route}',
+                assigned: d.assignedUnit != null,
+                actionLabel: d.assignedUnit == null ? 'Asignar unidad' : 'Cambiar unidad',
+                onAction: () => openAssignUnitSheet(context, d),
               ),
             ],
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.only(left: 70),
-              // Dos botones de contorno que se reparten todo el ancho.
-              child: Row(
-                children: [
-                  Expanded(child: PillButton(label: 'Editar', icon: AppIcons.pencil, onPressed: () => _openForm(context, driver: d))),
-                  const SizedBox(width: 10),
-                  Expanded(child: PillButton(label: 'Nuevo PIN', icon: AppIcons.hash, onPressed: () => _openForm(context, driver: d))),
-                ],
+            const SizedBox(height: 14),
+            const OwnerDivider(),
+            const SizedBox(height: 14),
+            // Dónde va ahora: la misma pantalla de ubicación que ve el pasajero en su viaje (si no está en turno, ahí mismo se avisa).
+            SizedBox(
+              width: double.infinity,
+              child: PillButton(
+                label: widget.shift == null ? 'Ver ubicación' : 'Ver dónde va ahora',
+                icon: AppIcons.mapPin,
+                filled: widget.shift != null,
+                onPressed: () => Navigator.of(context).push(UnitLocationPage.route(driver: d)),
               ),
+            ),
+            const SizedBox(height: 10),
+            // Dos botones de contorno que se reparten todo el ancho.
+            Row(
+              children: [
+                Expanded(child: PillButton(label: 'Editar', icon: AppIcons.pencil, onPressed: () => _openForm(context, driver: d))),
+                const SizedBox(width: 10),
+                Expanded(child: PillButton(label: 'Nuevo PIN', icon: AppIcons.hash, onPressed: () => _openForm(context, driver: d))),
+              ],
             ),
           ],
         ),
