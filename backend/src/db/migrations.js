@@ -187,4 +187,11 @@ export const MIGRATIONS = [
   );
   CREATE INDEX idx_unit_positions_updated ON unit_positions (updated_at);
   `,
+  /* 9 · estado del viaje: tras pagar, el viaje queda "en curso" hasta que el pasajero lo marca como finalizado */
+  `
+  ALTER TABLE charges ADD COLUMN trip_finished_at TIMESTAMPTZ;   -- NULL + status 'paid' = viaje en curso
+  -- Los cobros ya pagados antes de esta versión no tienen viaje que seguir.
+  UPDATE charges SET trip_finished_at = COALESCE(paid_at, now()) WHERE status = 'paid';
+  CREATE INDEX idx_charges_active_trip ON charges (passenger_id, paid_at DESC) WHERE status = 'paid' AND trip_finished_at IS NULL;
+  `,
 ];

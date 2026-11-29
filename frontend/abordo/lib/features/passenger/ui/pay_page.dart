@@ -16,7 +16,6 @@ import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/bottom_action_bar.dart';
 import '../../../core/widgets/bus_image.dart';
-import '../../../core/widgets/route_map.dart';
 import '../../../core/widgets/ticket_card.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/pulse_dot.dart';
@@ -26,6 +25,8 @@ import '../../../core/widgets/page_scaffold.dart';
 import '../../../core/widgets/state_views.dart';
 import '../domain/passenger_models.dart';
 import '../state/passenger_providers.dart';
+import 'route_card.dart';
+import 'trip_page.dart';
 import '../../../core/theme/app_icons.dart';
 
 /// Paso 3: pagar y esperar la confirmación. La pantalla se actualiza sola.
@@ -41,7 +42,9 @@ class PayPage extends ConsumerWidget {
       final paid = next.valueOrNull?.status == ChargeStatus.paid;
       if (paid && prev?.valueOrNull?.status != ChargeStatus.paid) {
         HapticFeedback.heavyImpact();
-        ref.read(voiceServiceProvider).say('Pago confirmado. Pagaste ${Money.spoken(initial.amountCents)}. Ya puedes subir.');
+        ref.invalidate(activeTripProvider);
+        ref.invalidate(paymentsProvider);
+        ref.read(voiceServiceProvider).say('Pago confirmado. Pagaste ${Money.spoken(initial.amountCents)}. Ya puedes subir. Puedes ver el estado de tu viaje.');
       }
     });
 
@@ -49,7 +52,7 @@ class PayPage extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final paid = charge.status == ChargeStatus.paid;
     return PopScope(
-      canPop: !paid, // ya pagó: solo se sale con "Terminar"
+      canPop: !paid, // ya pagó: solo se sale con "Salir" o "Ver estado del viaje"
       child: PageScaffold(
         overlap: false,
         title: 'Pagar mi pasaje',
@@ -58,8 +61,14 @@ class PayPage extends ConsumerWidget {
           ChargeStatus.pending when !(status.hasError && status.valueOrNull == null) => BottomActionBar(children: [
               AppButton(label: 'Cancelar', kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).pop()),
             ]),
+          // El mapa ya no va aquí: se ve en "Ver estado del viaje" (sin volver a pagar) hasta que el viaje termine.
           ChargeStatus.paid => BottomActionBar(children: [
-              AppButton(label: 'Terminar', icon: AppIcons.check, onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst)),
+              AppButton(
+                label: 'Ver estado del viaje',
+                icon: AppIcons.bus,
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripStatusPage(chargeId: charge.id))),
+              ),
+              AppButton(label: 'Salir', kind: ButtonKind.secondary, onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst)),
             ]),
           _ => null,
         },
@@ -156,63 +165,9 @@ class _Pending extends StatelessWidget {
         ],
         const _WaitingBanner(),
         const SizedBox(height: 16),
-        _RouteCard(charge: charge),
+        PassengerRouteCard(charge: charge),
         const SizedBox(height: 12),
         Center(child: _Countdown(expiresAt: charge.expiresAt)),
-      ],
-    );
-  }
-}
-
-/// Mapa con el camino por donde va la ruta que el pasajero está pagando.
-class _RouteCard extends ConsumerWidget {
-  const _RouteCard({required this.charge});
-  final Charge charge;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final path = charge.routePath;
-    // La unidad en vivo: se consulta cada pocos segundos mientras esta pantalla está abierta.
-    final code = charge.unitCode;
-    final bus = code == null ? null : ref.watch(liveBusProvider(code)).valueOrNull;
-    if (path == null && bus == null) return const SizedBox.shrink(); // sin recorrido ni unidad en vivo: no se muestra mapa de ejemplo
-    final p = context.palette;
-    final text = Theme.of(context).textTheme;
-    final route = charge.route.isEmpty ? null : charge.route;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          label: bus == null ? 'Mapa del camino de la ruta ${charge.route}' : 'Mapa de la ruta ${charge.route} con tu unidad en vivo',
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(Dimens.rXl),
-            child: DecoratedBox(
-              decoration: BoxDecoration(border: Border.all(color: p.border), borderRadius: BorderRadius.circular(Dimens.rXl)),
-              child: RouteMap(
-                path: path,
-                stops: charge.routeStops,
-                height: 300,
-                caption: route,
-                buses: bus == null ? const [] : [bus],
-              ),
-            ),
-          ),
-        ),
-        if (code != null) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              if (bus != null) const PulseDot(size: 7, color: AppColors.success) else Icon(Icons.location_searching, size: 16, color: p.muted),
-              SizedBox(width: bus != null ? 2 : 8),
-              Expanded(
-                child: Text(
-                  bus != null ? 'Tu unidad en vivo. Toca el botón del bus para seguirla.' : 'Esta unidad no está compartiendo su ubicación ahora.',
-                  style: text.bodySmall?.copyWith(color: p.muted),
-                ),
-              ),
-            ],
-          ),
-        ],
       ],
     );
   }
@@ -373,8 +328,6 @@ class _PaidState extends State<_Paid> {
             ),
             footer: TicketBarcode(seed: _folio(charge)),
           ),
-          const SizedBox(height: 16),
-          _RouteCard(charge: charge),
           const SizedBox(height: 8),
           Consumer(
             builder: (context, ref, _) => TextButton(

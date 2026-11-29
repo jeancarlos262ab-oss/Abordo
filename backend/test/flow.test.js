@@ -298,6 +298,33 @@ describe("pasajero con cuenta", () => {
     assert.equal((await call("GET", "/api/passenger/payments?limit=0", { token: pax })).status, 400);
   });
 
+  it("tras pagar, el viaje queda en curso en su cuenta hasta que lo marca como finalizado", async () => {
+    await db.query("UPDATE charges SET trip_finished_at = now() WHERE status = 'paid'"); // viajes de pruebas anteriores
+    assert.equal((await call("GET", "/api/passenger/trip", { token: pax })).body.trip, null);
+    const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
+    // pendiente: todavía no hay viaje, y no se puede finalizar
+    assert.equal((await call("GET", "/api/passenger/trip", { token: pax })).body.trip, null);
+    await call("GET", `/api/public/charges/${c.body.id}`); // el mock paga al instante
+    const t = (await call("GET", "/api/passenger/trip", { token: pax })).body.trip;
+    assert.equal(t.id, c.body.id);
+    assert.equal(t.tripFinishedAt, null);
+    assert.equal((await call("GET", "/api/passenger/payments", { token: pax })).body.payments.find((p) => p.id === c.body.id).tripStatus, "active");
+    assert.equal((await call("GET", "/api/passenger/trip", { token: owner })).status, 403);
+
+    const fin = await call("POST", `/api/public/charges/${c.body.id}/finish`);
+    assert.equal(fin.status, 200);
+    assert.ok(fin.body.tripFinishedAt);
+    assert.equal((await call("POST", `/api/public/charges/${c.body.id}/finish`)).status, 200); // idempotente
+    assert.equal((await call("GET", "/api/passenger/trip", { token: pax })).body.trip, null);
+    assert.equal((await call("GET", "/api/passenger/payments", { token: pax })).body.payments.find((p) => p.id === c.body.id).tripStatus, "finished");
+  });
+
+  it("no se puede finalizar un viaje que no se pagó", async () => {
+    const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
+    await db.query("UPDATE charges SET status = 'failed' WHERE id = $1", [c.body.id]);
+    assert.equal((await call("POST", `/api/public/charges/${c.body.id}/finish`)).status, 409);
+  });
+
   it("un token vencido o ajeno en el cobro público no lo rompe; y un cobro vencido se ve como tal", async () => {
     assert.equal((await call("POST", `/api/public/units/${unit.code}/charges`, { token: "basura", body: {} })).status, 201);
     const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });

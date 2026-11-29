@@ -22,6 +22,15 @@ class PassengerRepository {
 
   Future<PaymentHistory> payments() async => PaymentHistory.fromJson(await _api.get('/passenger/payments', query: {'limit': 100}));
 
+  /// El viaje en curso del pasajero (pagado y sin finalizar), o null.
+  Future<Charge?> activeTrip() async {
+    final t = (await _api.get('/passenger/trip'))['trip'];
+    return t is Map<String, dynamic> ? Charge.fromJson(t) : null;
+  }
+
+  /// Marca el viaje como finalizado: desde ahí puede pagar otro.
+  Future<Charge> finishTrip(String chargeId) async => Charge.fromJson(await _api.post('/public/charges/$chargeId/finish'));
+
   /// Reporta que la unidad en la que acaba de pagar no es de esa ruta. Solo se acepta con un cobro ya pagado.
   Future<void> reportCharge(String chargeId, {String reason = 'not_this_route'}) =>
       _api.post('/public/charges/$chargeId/report', body: {'reason': reason});

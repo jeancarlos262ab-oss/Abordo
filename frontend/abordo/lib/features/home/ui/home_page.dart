@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/cover_scene.dart';
+import '../../../core/state/weather_controller.dart';
 import '../../../core/utils/motion.dart';
 import '../../../core/widgets/cover_image.dart';
 import '../../../core/widgets/fade_slide_in.dart';
@@ -28,16 +29,15 @@ class HomePage extends ConsumerStatefulWidget {
 }
 
 class _HomePageState extends ConsumerState<HomePage> {
-  // El fondo es el asfalto de la carretera donde va el bus: cambia con la hora igual que la portada.
-  Color _road = CoverScene.at(DateTime.now()).road;
+  // El fondo es el asfalto de la carretera donde va el bus: cambia con la hora y el clima igual que
+  // la portada (con lluvia, el mismo filtro azul que se le pone a la calle).
   Timer? _clock;
 
   @override
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 20), (_) {
-      final next = CoverScene.at(DateTime.now()).road;
-      if (mounted && next != _road) setState(() => _road = next);
+      if (mounted) setState(() {}); // el color se recalcula en build con la hora actual
     });
   }
 
@@ -57,6 +57,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final bottom = MediaQuery.paddingOf(context).bottom;
     final coverH = 170.0 + top;
     final name = ref.watch(sessionProvider).valueOrNull?.user.firstName ?? '';
+    final road = CoverScene.at(DateTime.now(), weather: ref.watch(weatherProvider)).roadSeen;
 
     // Contenido centrado con el ancho máximo de la app y sus márgenes laterales.
     Widget centered(Widget child) => Align(
@@ -68,9 +69,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         );
 
     return TweenAnimationBuilder<Color?>(
-      tween: ColorTween(end: _road),
+      tween: ColorTween(end: road),
       duration: const Duration(milliseconds: 2400),
-      builder: (context, bg, child) => Scaffold(backgroundColor: bg ?? _road, body: child),
+      builder: (context, bg, child) => Scaffold(backgroundColor: bg ?? road, body: child),
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: LayoutBuilder(

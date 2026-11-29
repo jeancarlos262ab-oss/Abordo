@@ -66,6 +66,9 @@ export function publicRoutes({ units, routes, positions, ownerService, chargeSer
     }),
   );
 
+  // Finalizar el viaje (el id del cobro pagado es el comprobante, como en el reporte).
+  r.post("/charges/:id/finish", limiter, validate({ params: z.object({ id: z.string().uuid() }) }), wrap(async (req, res) => res.json(await chargeService.finishTrip(req.valid.params.id))));
+
   r.get("/charges/:id", validate({ params: z.object({ id: z.string().uuid() }) }), wrap(async (req, res) => res.json(await chargeService.getPublic(req.valid.params.id))));
   return r;
 }

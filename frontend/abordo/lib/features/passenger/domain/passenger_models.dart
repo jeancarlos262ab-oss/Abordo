@@ -45,6 +45,8 @@ class Charge {
     this.paymentLink,
     this.routePath,
     this.routeStops = const [],
+    this.paidAt,
+    this.tripFinishedAt,
   });
 
   factory Charge.fromJson(Map<String, dynamic> j) => Charge(
@@ -58,6 +60,8 @@ class Charge {
         qrPayload: j['qrPayload'] as String?,
         paymentLink: j['paymentLink'] as String?,
         routePath: RoutePath.fromJson(j['routePath']),
+        paidAt: j['paidAt'] as String?,
+        tripFinishedAt: j['tripFinishedAt'] as String?,
         routeStops: [
           for (final e in (j['stops'] as List? ?? const []))
             if (e is Map<String, dynamic>) RouteStop.fromJson(e),
@@ -82,7 +86,17 @@ class Charge {
   /// Inicio, paradas y fin que marcó el dueño (si el servidor los manda como `stops`).
   final List<RouteStop> routeStops;
 
+  /// Fecha ISO (UTC) en que se confirmó el pago.
+  final String? paidAt;
+
+  /// Fecha ISO (UTC) en que el pasajero marcó el viaje como finalizado. Null con pago confirmado = viaje en curso.
+  final String? tripFinishedAt;
+
   bool get isFinal => status != ChargeStatus.pending;
+
+  /// Pagado y todavía sin finalizar: el pasajero puede ver el estado del viaje.
+  bool get tripActive => status == ChargeStatus.paid && tripFinishedAt == null;
+  bool get tripFinished => status == ChargeStatus.paid && tripFinishedAt != null;
 }
 
 
@@ -124,7 +138,7 @@ class PassengerProfile {
 
 /// Un pago del historial del pasajero.
 class PaymentItem {
-  const PaymentItem({required this.id, required this.status, required this.amountCents, required this.unitLabel, required this.route, required this.createdAt});
+  const PaymentItem({required this.id, required this.status, required this.amountCents, required this.unitLabel, required this.route, required this.createdAt, this.tripStatus});
 
   factory PaymentItem.fromJson(Map<String, dynamic> j) => PaymentItem(
         id: j['id'] as String,
@@ -133,6 +147,7 @@ class PaymentItem {
         unitLabel: (j['unitLabel'] as String?) ?? '',
         route: (j['route'] as String?) ?? '',
         createdAt: j['createdAt'] as String,
+        tripStatus: j['tripStatus'] as String?,
       );
 
   final String id;
@@ -143,6 +158,11 @@ class PaymentItem {
 
   /// Fecha ISO en UTC.
   final String createdAt;
+
+  /// 'active' (viaje en curso), 'finished' o null (no se pagó).
+  final String? tripStatus;
+
+  bool get tripActive => tripStatus == 'active';
 }
 
 /// Historial: los pagos más recientes y el total gastado en lo que va del mes.

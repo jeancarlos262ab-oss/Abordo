@@ -191,29 +191,33 @@ class _UnitCardState extends State<_UnitCard> {
                     ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Acciones rápidas: imprimir el QR, verlo, editar la unidad y ver dónde va ahora mismo.
-            Row(
-              children: [
-                QuickAction(compact: true, icon: AppIcons.printer, label: 'Imprimir', semanticLabel: 'Imprimir QR en PDF', primary: true, loading: _printing, onTap: _print),
-                const SizedBox(width: 10),
-                QuickAction(
-                  compact: true,
-                  icon: AppIcons.qr,
-                  label: 'Ver QR',
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit))),
-                ),
-                const SizedBox(width: 10),
-                QuickAction(compact: true, icon: AppIcons.pencil, label: 'Editar', onTap: () => _openForm(context, unit: unit)),
-                const SizedBox(width: 10),
-                QuickAction(
-                  compact: true,
-                  icon: AppIcons.mapPin,
-                  label: 'Ubicación',
-                  semanticLabel: 'Ver dónde va ${unit.label} en el mapa',
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitLocationPage(unit: unit))),
+                const SizedBox(width: 12),
+                // Acciones rápidas en la esquina superior derecha, junto al estado.
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      QuickAction(compact: true, icon: AppIcons.printer, label: 'Imprimir', semanticLabel: 'Imprimir QR en PDF', primary: true, loading: _printing, onTap: _print),
+                      const SizedBox(width: 8),
+                      QuickAction(
+                        compact: true,
+                        icon: AppIcons.qr,
+                        label: 'Ver QR',
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit))),
+                      ),
+                      const SizedBox(width: 8),
+                      QuickAction(compact: true, icon: AppIcons.pencil, label: 'Editar', onTap: () => _openForm(context, unit: unit)),
+                      const SizedBox(width: 8),
+                      QuickAction(
+                        compact: true,
+                        icon: AppIcons.mapPin,
+                        label: 'Ubicación',
+                        semanticLabel: 'Ver dónde va ${unit.label} en el mapa',
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitLocationPage(unit: unit))),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

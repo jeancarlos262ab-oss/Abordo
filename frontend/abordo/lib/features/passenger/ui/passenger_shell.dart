@@ -16,6 +16,7 @@ import '../../owner/ui/owner_widgets.dart';
 import '../domain/passenger_models.dart';
 import '../state/passenger_providers.dart';
 import 'passenger_account_tab.dart';
+import 'trip_page.dart';
 import 'unit_entry_page.dart';
 
 class _Tab {
@@ -44,6 +45,7 @@ class _PassengerShellState extends ConsumerState<PassengerShell> {
   int _index = 0;
 
   void _go(int i) {
+    if (i == 0) StaleRefresh.touch(ref, activeTripProvider);
     if (i == 1) StaleRefresh.touch(ref, paymentsProvider);
     if (i == 2) StaleRefresh.touch(ref, passengerProfileProvider);
     setState(() => _index = i);
@@ -215,6 +217,7 @@ class _PayTab extends ConsumerWidget {
     final user = ref.watch(sessionProvider).valueOrNull?.user;
     final profile = ref.watch(passengerProfileProvider).valueOrNull;
     final history = ref.watch(paymentsProvider).valueOrNull;
+    final trip = ref.watch(activeTripProvider).valueOrNull; // viaje pagado y sin finalizar
     final soft = Colors.white.withOpacity(.65);
 
     return ListView(
@@ -249,11 +252,21 @@ class _PayTab extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 18),
-        InkButton(
-          label: 'Pagar mi pasaje',
-          icon: AppIcons.scan,
-          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const UnitEntryPage())),
-        ),
+        // Con un viaje en curso no se vuelve a pedir pago: se ve su estado hasta que el pasajero lo finalice.
+        if (trip != null) ...[
+          InkButton(
+            label: 'Ver estado del viaje',
+            icon: AppIcons.bus,
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripStatusPage(chargeId: trip.id))),
+          ),
+          const SizedBox(height: 8),
+          Text('Viaje en curso · ${trip.unitLabel}${trip.route.isEmpty ? '' : ' · ${trip.route}'}', textAlign: TextAlign.center, style: text.bodySmall?.copyWith(color: muted)),
+        ] else
+          InkButton(
+            label: 'Pagar mi pasaje',
+            icon: AppIcons.scan,
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const UnitEntryPage())),
+          ),
         const SizedBox(height: 18),
         // Estado de la cuenta vinculada.
         OwnerItemBox(
@@ -336,7 +349,14 @@ class _HistoryTab extends ConsumerWidget {
               const SizedBox(height: 10),
               for (var i = 0; i < h.items.length; i++) ...[
                 if (i > 0) const SizedBox(height: 12),
-                OwnerItemBox(child: _PaymentRow(item: h.items[i], text: text, muted: p.muted)),
+                OwnerItemBox(
+                  child: InkWell(
+                    onTap: h.items[i].status == ChargeStatus.paid
+                        ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripStatusPage(chargeId: h.items[i].id)))
+                        : null,
+                    child: _PaymentRow(item: h.items[i], text: text, muted: p.muted),
+                  ),
+                ),
               ],
             ],
           ),
@@ -356,6 +376,7 @@ class _PaymentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final (icon, color, label) = switch (item.status) {
+      ChargeStatus.paid when item.tripActive => (AppIcons.bus, p.success, 'En viaje'),
       ChargeStatus.paid => (AppIcons.check, p.success, 'Pagado'),
       ChargeStatus.pending => (AppIcons.hourglass, muted, 'Pendiente'),
       ChargeStatus.expired => (AppIcons.timer, p.danger, 'Venció'),

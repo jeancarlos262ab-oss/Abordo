@@ -15,6 +15,7 @@ export const chargeView = (c, unit, route) => ({
   paymentLink: c.payLink,
   expiresAt: c.expiresAt,
   paidAt: c.paidAt,
+  tripFinishedAt: c.tripFinishedAt, // NULL + status 'paid' = viaje en curso
 });
 
 export function chargeService({ charges, units, routes, shifts, ownerService, passengerService, pey, config }) {
@@ -69,6 +70,23 @@ export function chargeService({ charges, units, routes, shifts, ownerService, pa
       if (!c) throw notFound("No encontramos ese cobro.");
       const unit = await units.findById(c.unitId);
       return chargeView(await refresh(c), unit, unit?.routeId ? await routes.findById(unit.routeId) : null);
+    },
+
+    /** Pasajero con cuenta: el viaje que sigue en curso (pagado y sin finalizar), o null. */
+    async activeTrip(passengerId) {
+      const c = await charges.activeTripForPassenger(passengerId);
+      if (!c) return null;
+      const unit = await units.findById(c.unitId);
+      return chargeView(c, unit, unit?.routeId ? await routes.findById(unit.routeId) : null);
+    },
+
+    /** Marcar el viaje como finalizado. Solo con el pago confirmado; el id del cobro es el comprobante. */
+    async finishTrip(id) {
+      const c = await charges.findById(id);
+      if (!c) throw notFound("No encontramos ese viaje.");
+      if (c.status !== "paid") throw new AppError(409, "trip_not_paid", "Solo puedes finalizar un viaje que ya pagaste.");
+      const unit = await units.findById(c.unitId);
+      return chargeView(await charges.finishTrip(id), unit, unit?.routeId ? await routes.findById(unit.routeId) : null);
     },
 
     /** Webhook de pey: idempotente; ignora referencias desconocidas. */

@@ -50,10 +50,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final text = Theme.of(context).textTheme;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     // Con el teclado abierto la mascota se encoge para dejar sitio al formulario.
-    final mascotH = keyboardOpen ? 150.0 : 270.0;
+    // Sin teclado mide lo mismo que la de la pantalla de elegir rol (RoleSelectPage).
+    final mascotH = keyboardOpen ? 150.0 : 230.0;
 
     final roleTitle = switch (widget.role) { Role.driver => 'Chofer', Role.owner => 'Dueño', Role.passenger => null };
-    final title = _showLogin ? 'Bienvenido\n' : 'Crea tu cuenta\n';
     final subtitle = _showLogin
         ? (_isDriver
             ? 'Entra a tu turno con el PIN que te dio tu dueño.'
@@ -94,22 +94,23 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             children: [
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 250),
-                                child: Text.rich(
-                                  key: ValueKey(_showLogin),
-                                  TextSpan(children: [
-                                    TextSpan(text: title, style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8)),
-                                    if (_showLogin)
-                                      WidgetSpan(
-                                        alignment: PlaceholderAlignment.middle,
-                                        child: tintedLogo(
-                                          height: 34,
-                                          fallback: Text('ABORDO', style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8, color: AppColors.ink)),
-                                        ),
-                                      ),
-                                  ]),
-                                ),
+                                child: _showLogin
+                                    ? Column(
+                                        key: const ValueKey(true),
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('Bienvenido', style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8)),
+                                          const SizedBox(height: 6), // poco aire entre "Bienvenido" y el logo
+                                          tintedLogo(
+                                            height: 34,
+                                            fallback: Text('ABORDO', style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8, color: AppColors.ink)),
+                                          ),
+                                        ],
+                                      )
+                                    : Text('Crea tu cuenta\n', key: const ValueKey(false), style: text.headlineMedium?.copyWith(height: 1.05, letterSpacing: -.8)),
                               ),
-                              const SizedBox(height: 4),
+                              // Más aire debajo del logo, antes de "Entra a tu panel…".
+                              SizedBox(height: _showLogin ? 18 : 4),
                               Text(subtitle, style: text.bodyMedium?.copyWith(color: p.muted)),
                             ],
                           ),

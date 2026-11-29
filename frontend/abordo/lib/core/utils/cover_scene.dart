@@ -193,6 +193,19 @@ class CoverScene {
   final double rain;
   final bool storm;
 
+  /// Velo azul-grisáceo que la lluvia pone sobre toda la ilustración (lo dibuja `CoverPainter`).
+  static const rainVeil = Color(0xFF20252E);
+
+  /// Opacidad del velo para una intensidad de lluvia [rain] (0 … 1).
+  static double rainVeilOpacity(double rain) => rain <= .02 ? 0.0 : .10 + .12 * rain;
+
+  /// Color de la calle tal como se ve en la portada, ya con el filtro azul de la lluvia encima.
+  /// Úsalo de fondo del contenedor general para que se una con la calle también cuando llueve.
+  Color get roadSeen {
+    final a = rainVeilOpacity(rain);
+    return a <= 0 ? road : Color.alphaBlend(rainVeil.withOpacity(a), road);
+  }
+
   /// Línea del horizonte (fracción del alto): el sol y la luna se ocultan detrás de ella.
   static const horizon = .68;
 

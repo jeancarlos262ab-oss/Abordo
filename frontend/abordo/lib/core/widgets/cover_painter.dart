@@ -387,7 +387,8 @@ class CoverPainter extends CustomPainter {
 
   // ───────────────────────────── lluvia ─────────────────────────────
 
-  /// Gotas inclinadas que caen delante del camión, un velo gris y, con tormenta, relámpagos.
+  /// Gotas inclinadas que caen delante del camión hasta la calle, donde cada una se estrella y
+  /// deja su salpicadura justo en el punto de caída; un velo azul-gris y, con tormenta, relámpagos.
   /// Los periodos dividen exactamente [loopSeconds], así el ciclo no da saltos.
   void _rain(Canvas canvas, Size size, CoverScene sc, double s) {
     final r = sc.rain;
@@ -395,28 +396,72 @@ class CoverPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final k = (h / 300).clamp(.5, 1.4).toDouble();
-    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF20252E).withOpacity(.10 + .12 * r));
+    canvas.drawRect(Offset.zero & size, Paint()..color = CoverScene.rainVeil.withOpacity(CoverScene.rainVeilOpacity(r)));
 
-    const periods = [.5, .6, .75, 1.0];
+    // La calle ocupa de roadTop + 12 % hasta abajo (ver `_ground`): ahí caen las gotas.
+    final roadTop = h * .86;
+    final bandTop = roadTop + (h - roadTop) * .16;
+    final bandH = math.max(h - bandTop - 3 * k, 1.0);
+
+    const periods = [.625, .75, .9375, 1.25];
+    const fall = .72; // parte del ciclo que la gota va cayendo; el resto es la salpicadura
     final n = (40 + 130 * r).round();
     final len = 16 * k;
-    final slant = .22;
-    final path = Path();
+    const slant = .22;
+    final drops = Path();
+    final rings = Path(); // anillos recién formados
+    final ringsFading = Path(); // anillos ya abiertos, más tenues
+    final bits = Path();
+    final tone = const Color(0xFFDCE6F2);
     for (var i = 0; i < n; i++) {
       final q = (s / periods[i % 4] + _h(i, 11)) % 1.0;
-      final y = -len + q * (h + len);
-      final x = _h(i, 12) * (w + h * slant) - y * slant;
-      path.moveTo(x, y);
-      path.lineTo(x - len * slant, y + len);
+      final landX = _h(i, 12) * w;
+      final landY = bandTop + _h(i, 13) * bandH;
+      if (q < fall) {
+        // La cabeza de la gota baja del borde de arriba hasta tocar la calle en (landX, landY).
+        final headY = -len + (q / fall) * (landY + len);
+        final headX = landX + (landY - headY) * slant;
+        drops.moveTo(headX + len * slant, headY - len);
+        drops.lineTo(headX, headY);
+      } else {
+        // Salpicadura: un anillo aplanado (perspectiva del suelo) que se abre y unas gotitas que saltan.
+        final t = (q - fall) / (1 - fall);
+        final rx = (1.5 + 6.5 * t) * k;
+        final ry = rx * .38;
+        (t < .5 ? rings : ringsFading).addOval(Rect.fromCenter(center: Offset(landX, landY), width: rx * 2, height: ry * 2));
+        if (t < .7) {
+          final up = math.sin(math.pi * t / .7) * 6 * k;
+          for (final side in const [-1.0, 1.0]) {
+            final dx = side * (1.5 + 5 * t) * k;
+            bits.addOval(Rect.fromCircle(center: Offset(landX + dx, landY - up - 1), radius: .8 * k));
+          }
+          bits.addOval(Rect.fromCircle(center: Offset(landX, landY - up * 1.2 - 1), radius: .7 * k));
+        }
+      }
     }
     canvas.drawPath(
-      path,
+      drops,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeWidth = 1.1 * k
-        ..color = const Color(0xFFDCE6F2).withOpacity(.30 + .30 * r),
+        ..color = tone.withOpacity(.30 + .30 * r),
     );
+    canvas.drawPath(
+      rings,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .9 * k
+        ..color = tone.withOpacity(.32 + .25 * r),
+    );
+    canvas.drawPath(
+      ringsFading,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .7 * k
+        ..color = tone.withOpacity((.32 + .25 * r) * .45),
+    );
+    canvas.drawPath(bits, Paint()..color = tone.withOpacity(.45 + .25 * r));
 
     if (sc.storm) {
       // Destello breve cada 6 s (6 divide 600).

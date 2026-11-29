@@ -47,3 +47,12 @@ final liveBusProvider = StreamProvider.autoDispose.family<LiveBus?, String>((ref
     await Future<void>.delayed(AppConfig.passengerLivePoll);
   }
 });
+
+/// Viaje en curso del pasajero con sesión (null = ninguno). Mientras exista, no se le pide pagar otra vez.
+final activeTripProvider = FutureProvider<Charge?>((ref) {
+  ref.watch(userIdProvider);
+  return ref.watch(passengerRepositoryProvider).activeTrip();
+});
+
+/// Un viaje (cobro) por id, para la pantalla de estado. Se consulta cada vez que se abre.
+final tripProvider = FutureProvider.autoDispose.family<Charge, String>((ref, id) => ref.watch(passengerRepositoryProvider).charge(id));
