@@ -1,6 +1,6 @@
 import { first } from "./_util.js";
 
-const toUser = (r) => r && { id: r.id, role: r.role, ownerId: r.owner_id, name: r.name, login: r.login, active: r.active, secretHash: r.secret_hash };
+const toUser = (r) => r && { id: r.id, role: r.role, ownerId: r.owner_id, name: r.name, login: r.login, active: r.active, secretHash: r.secret_hash, assignedUnitId: r.assigned_unit_id ?? null };
 export const publicUser = ({ id, role, ownerId, name, login, active }) => ({ id, role, ownerId: ownerId ?? id, name, login, active });
 
 export function usersRepo(db) {
@@ -29,6 +29,14 @@ export function usersRepo(db) {
       await db.query("DELETE FROM user_avatars WHERE user_id = $1", [userId]);
     },
     findDriver: (ownerId, id) => one("SELECT * FROM users WHERE id = $1 AND owner_id = $2 AND role = 'driver'", [id, ownerId]),
+    /** Asigna la unidad a un chofer. Una unidad solo tiene un chofer: si ya era de otro, pasa a este. `unitId` null = quitar. */
+    async setAssignedUnit(driverId, unitId) {
+      await db.tx(async (t) => {
+        if (unitId != null) await t.query("UPDATE users SET assigned_unit_id = NULL WHERE assigned_unit_id = $1 AND id <> $2", [unitId, driverId]);
+        await t.query("UPDATE users SET assigned_unit_id = $1 WHERE id = $2", [unitId, driverId]);
+      });
+      return one("SELECT * FROM users WHERE id = $1", [driverId]);
+    },
     update: (id, { name, active, secretHash }) =>
       one(
         "UPDATE users SET name = COALESCE($1, name), active = COALESCE($2, active), secret_hash = COALESCE($3, secret_hash) WHERE id = $4 RETURNING *",

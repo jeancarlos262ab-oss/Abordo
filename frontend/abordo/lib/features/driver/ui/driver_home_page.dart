@@ -30,7 +30,7 @@ class DriverHomePage extends ConsumerWidget {
       cover: true,
       title: 'Hola, $name',
       showBack: false,
-      hero: _ShiftHero(shift: shift.valueOrNull),
+      hero: _ShiftHero(shift: shift.valueOrNull, assignment: cobrando ? null : ref.watch(driverAssignmentProvider).valueOrNull),
       // Perfil y salir: abajo a la derecha, solo icono sobre fondo negro. No aparecen mientras se cobra.
       floatingActionButton: cobrando
           ? null
@@ -63,8 +63,11 @@ class DriverHomePage extends ConsumerWidget {
 
 /// Cifra principal del turno en la cabecera: es lo único que el chofer necesita de un vistazo.
 class _ShiftHero extends StatelessWidget {
-  const _ShiftHero({required this.shift});
+  const _ShiftHero({required this.shift, this.assignment});
   final ShiftState? shift;
+
+  /// Cómo elige unidad el chofer (para decirle qué hacer); null mientras se consulta.
+  final DriverAssignment? assignment;
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +79,12 @@ class _ShiftHero extends StatelessWidget {
         children: [
           Text('Listo para\nempezar', style: text.headlineMedium?.copyWith(color: AppColors.ink)),
           const SizedBox(height: 6),
-          Text('Elige tu unidad para abrir turno.', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+          Text(
+            assignment == null || !assignment!.ownerAssigns
+                ? 'Elige tu unidad para abrir turno.'
+                : (assignment!.unit == null ? 'Tu dueño aún no te asigna una unidad.' : 'Tu dueño ya te asignó tu unidad.'),
+            style: text.bodyLarge?.copyWith(color: AppColors.graphite),
+          ),
         ],
       );
     }

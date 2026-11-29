@@ -16,6 +16,7 @@ import '../../../core/widgets/labeled_field.dart';
 import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
+import 'assign_widgets.dart';
 import 'live_board.dart';
 import 'owner_widgets.dart';
 import 'route_access.dart';
@@ -35,6 +36,7 @@ class UnitsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // En vivo: qué unidades ya llevan chofer manejando y cobrando (se actualiza solo cada pocos segundos).
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
+    final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
     return OwnerList<OwnerUnit>(
         value: ref.watch(unitsProvider),
         onRefresh: () async => ref.invalidate(unitsProvider),
@@ -59,11 +61,13 @@ class UnitsTab extends ConsumerWidget {
                 ].join(' · '),
               ),
               const SizedBox(height: 12),
+              const AssignmentModeCard(),
+              const SizedBox(height: 12),
               const _RoutesBlock(),
             ],
           );
         },
-        itemBuilder: (ctx, u) => _UnitCard(unit: u, shift: live.byUnit(u.id)),
+        itemBuilder: (ctx, u) => _UnitCard(unit: u, shift: live.byUnit(u.id), ownerAssigns: ownerAssigns),
       );
   }
 }
@@ -126,8 +130,11 @@ class _RoutesBlock extends ConsumerWidget {
 /// Una unidad como fila abierta: el vehículo con su nombre y ruta, el QR con el número y el precio,
 /// y cuatro acciones rápidas (imprimir, ver QR, editar y ver su ubicación). Todo directo sobre el fondo.
 class _UnitCard extends StatefulWidget {
-  const _UnitCard({required this.unit, this.shift});
+  const _UnitCard({required this.unit, this.shift, this.ownerAssigns = false});
   final OwnerUnit unit;
+
+  /// El dueño asigna las unidades: se muestra el chofer asignado y el botón para asignar o cambiar.
+  final bool ownerAssigns;
 
   /// Turno abierto de esta unidad (null: nadie la está manejando ahora).
   final LiveShift? shift;
@@ -250,6 +257,17 @@ class _UnitCardState extends State<_UnitCard> {
                 ),
               ],
             ),
+            if (widget.ownerAssigns && unit.active) ...[
+              const SizedBox(height: 16),
+              AssignStrip(
+                label: 'CHOFER ASIGNADO',
+                icon: AppIcons.user,
+                value: unit.assignedDriver?.name ?? 'Sin chofer asignado',
+                assigned: unit.assignedDriver != null,
+                actionLabel: unit.assignedDriver == null ? 'Asignar chofer' : 'Cambiar chofer',
+                onAction: () => openAssignDriverSheet(context, unit),
+              ),
+            ],
             const SizedBox(height: 4),
             Text('Los pasajeros escanean el QR o escriben este número para pagar.', style: text.bodySmall?.copyWith(color: muted)),
           ],

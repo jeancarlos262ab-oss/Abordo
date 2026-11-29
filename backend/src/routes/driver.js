@@ -2,14 +2,16 @@ import { Router } from "express";
 import { z } from "zod";
 import { INT4_MAX, validate, wrap } from "../lib/http.js";
 
-export function driverRoutes({ units, shiftService }) {
+export function driverRoutes({ shiftService }) {
   const r = Router();
-  r.get("/units", wrap(async (req, res) => {
-    const list = await units.list(req.user.ownerId, { onlyActive: true });
-    res.json({ units: list.map(({ id, label, route, fareCents }) => ({ id, label, route, fareCents })) });
+  r.get("/units", wrap(async (req, res) => res.json({ units: await shiftService.availableUnits(req.user) })));
+  // Modo de asignación del dueño y, si él asigna, la unidad de este chofer (para mostrar "Empezar" sin elegir).
+  r.get("/assignment", wrap(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await shiftService.assignment(req.user));
   }));
   r.get("/shift", wrap(async (req, res) => res.json(await shiftService.current(req.user))));
-  r.post("/shift", validate({ body: z.object({ unitId: z.number().int().max(INT4_MAX) }) }), wrap(async (req, res) => res.status(201).json(await shiftService.start(req.user, req.valid.body.unitId))));
+  r.post("/shift", validate({ body: z.object({ unitId: z.number().int().max(INT4_MAX).optional() }) }), wrap(async (req, res) => res.status(201).json(await shiftService.start(req.user, req.valid.body.unitId))));
   r.delete("/shift", wrap(async (req, res) => res.json(await shiftService.end(req.user))));
   // Posición GPS del teléfono (cada pocos segundos mientras hay turno). Dentro de México, con holgura.
   r.post("/shift/position", validate({ body: z.object({

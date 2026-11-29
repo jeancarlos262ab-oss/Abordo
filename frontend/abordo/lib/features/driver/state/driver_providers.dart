@@ -9,6 +9,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/providers.dart';
 import '../../../core/services/voice_service.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/utils/polling.dart';
 import '../data/driver_repository.dart';
 import '../domain/driver_models.dart';
 
@@ -17,6 +18,14 @@ final driverRepositoryProvider = Provider<DriverRepository>((ref) => DriverRepos
 final driverUnitsProvider = FutureProvider<List<ShiftUnit>>((ref) {
   ref.watch(userIdProvider);
   return ref.watch(driverRepositoryProvider).units();
+});
+
+/// Quién escoge la unidad (el chofer o su dueño) y, si el dueño asigna, la unidad de este chofer. Se consulta
+/// cada pocos segundos mientras se ve la pantalla de inicio, así que si el dueño le asigna una unidad aparece sola.
+final driverAssignmentProvider = StreamProvider.autoDispose<DriverAssignment>((ref) {
+  ref.watch(userIdProvider);
+  final repo = ref.watch(driverRepositoryProvider);
+  return poll<DriverAssignment>(AppConfig.ownerPanelPoll, repo.assignment);
 });
 
 /// Estado del GPS del chofer durante el turno, para avisarle si algo impide que lo vean en el mapa.

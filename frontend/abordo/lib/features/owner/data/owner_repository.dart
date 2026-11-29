@@ -25,6 +25,10 @@ class OwnerRepository {
     );
   }
 
+  /// Quién escoge la unidad del turno: `driver_choice` u `owner_assigns`.
+  Future<OwnerSettings> setAssignmentMode(String mode) async =>
+      OwnerSettings.fromJson(await _api.put('/owner/assignment-mode', body: {'mode': mode}));
+
   // Unidades
   Future<List<OwnerUnit>> units() async => _list(await _api.get('/owner/units'), 'units', OwnerUnit.fromJson);
 
@@ -75,6 +79,10 @@ class OwnerRepository {
         if (pin != null && pin.isNotEmpty) 'pin': pin,
         if (active != null) 'active': active,
       });
+
+  /// Asigna una unidad a un chofer; con [unitId] null se la quita. Una unidad solo tiene un chofer: si ya era de otro, pasa a este.
+  Future<DriverItem> assignUnit(int driverId, int? unitId) async =>
+      DriverItem.fromJson(await _api.put('/owner/drivers/$driverId/unit', body: {'unitId': unitId}));
 
   // En vivo: choferes con turno abierto.
   Future<LiveBoard> live() async => LiveBoard.fromJson(await _api.get('/owner/live'));

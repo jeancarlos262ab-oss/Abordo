@@ -42,10 +42,17 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     peyConfigured: !!s.peyKeyEnc,
     peyKeyHint: s.peyKeyHint,
     verification: verificationView(s),
+    assignmentMode: s.assignmentMode,
   });
-  const driverView = ({ id, name, login, active }) => ({ id, name, login, active });
+  const unitBrief = (u) => (u ? { id: u.id, label: u.label, route: u.route, routeId: u.routeId, fareCents: u.fareCents } : null);
+  const driverView = ({ id, name, login, active }, assignedUnit = null) => ({ id, name, login, active, assignedUnit: unitBrief(assignedUnit) });
   const routeView = ({ ownerId, ...r }) => r;
-  const unitView = (u) => ({ ...u, ownerId: undefined, qrContent: `${config.publicBaseUrl}/u/${u.code}` });
+  const unitView = (u, assignedDriver = null) => ({
+    ...u,
+    ownerId: undefined,
+    qrContent: `${config.publicBaseUrl}/u/${u.code}`,
+    assignedDriver: assignedDriver ? { id: assignedDriver.id, name: assignedDriver.name } : null,
+  });
 
   // Helpers sobre un `settings` ya leído: permiten consultar la base UNA vez por operación.
   // Cobrar exige datos completos Y que pey los haya verificado (cualquier cambio de CLABE o llaves quita la verificación).
@@ -152,7 +159,9 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     },
 
     async listUnits(ownerId) {
-      return (await units.list(ownerId)).map(unitView);
+      const [list, drivers] = await Promise.all([units.list(ownerId), users.listDrivers(ownerId)]);
+      const byUnit = new Map(drivers.filter((d) => d.assignedUnitId != null).map((d) => [d.assignedUnitId, d]));
+      return list.map((u) => unitView(u, byUnit.get(u.id)));
     },
     async createUnit(ownerId, data) {
       // Periodo de prueba: una cuenta recién verificada tiene tope de unidades, y se amplía sola con el tiempo.
@@ -165,7 +174,9 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     },
     async updateUnit(ownerId, id, data) {
       if (!(await units.findOwned(ownerId, id))) throw notFound("No encontramos esa unidad.");
-      return unitView(await units.update(id, await withRoute(ownerId, data)));
+      const saved = await units.update(id, await withRoute(ownerId, data));
+      const holder = (await users.listDrivers(ownerId)).find((d) => d.assignedUnitId === saved.id);
+      return unitView(saved, holder);
     },
 
     // Rutas con mapa: inicio, paradas y fin los marca el dueño.
@@ -205,7 +216,24 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     },
 
     async listDrivers(ownerId) {
-      return (await users.listDrivers(ownerId)).map(driverView);
+      const [drivers, list] = await Promise.all([users.listDrivers(ownerId), units.list(ownerId)]);
+      const byId = new Map(list.map((u) => [u.id, u]));
+      return drivers.map((d) => driverView(d, byId.get(d.assignedUnitId)));
+    },
+    /** Quién escoge la unidad: los choferes ('driver_choice') o el dueño ('owner_assigns'). */
+    async setAssignmentMode(ownerId, mode) {
+      return view(await settings.setAssignmentMode(ownerId, mode));
+    },
+    /** Asigna una unidad a un chofer (o se la quita con `unitId` null). Una unidad solo tiene un chofer: si ya era de otro, se mueve. */
+    async assignUnit(ownerId, driverId, unitId) {
+      const driver = await users.findDriver(ownerId, driverId);
+      if (!driver) throw notFound("No encontramos a ese chofer.");
+      if (unitId == null) return driverView(await users.setAssignedUnit(driverId, null));
+      if (!driver.active) throw conflict("Ese chofer no tiene acceso. Actívalo para asignarle una unidad.");
+      const unit = await units.findOwned(ownerId, unitId);
+      if (!unit) throw notFound("No encontramos esa unidad.");
+      if (!unit.active) throw conflict("Esa unidad está apagada. Enciéndela para asignarla.");
+      return driverView(await users.setAssignedUnit(driverId, unit.id), unit);
     },
     /**
      * El usuario del chofer solo tiene que ser único entre SUS choferes: que otro dueño (o un pasajero) ya use
@@ -238,7 +266,8 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     async updateDriver(ownerId, id, { name, active, pin }) {
       if (!(await users.findDriver(ownerId, id))) throw notFound("No encontramos a ese chofer.");
       if (name === undefined && active === undefined && pin === undefined) throw badRequest("No hay nada que cambiar.");
-      return driverView(await users.update(id, { name, active, secretHash: pin ? await auth.hash(pin) : undefined }));
+      const saved = await users.update(id, { name, active, secretHash: pin ? await auth.hash(pin) : undefined });
+      return driverView(saved, saved.assignedUnitId ? await units.findById(saved.assignedUnitId) : null);
     },
   };
 }

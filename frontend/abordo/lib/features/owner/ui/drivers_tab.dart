@@ -14,6 +14,7 @@ import '../../../core/widgets/labeled_field.dart';
 import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
+import 'assign_widgets.dart';
 import 'live_board.dart';
 import 'owner_widgets.dart';
 
@@ -30,6 +31,7 @@ class DriversTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // En vivo: quién ya está manejando y cobrando (se actualiza solo cada pocos segundos).
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
+    final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
     return OwnerList<DriverItem>(
         value: ref.watch(driversProvider),
         onRefresh: () async => ref.invalidate(driversProvider),
@@ -41,15 +43,22 @@ class DriversTab extends ConsumerWidget {
           final on = items.where((d) => d.active).length;
           final off = items.length - on;
           final driving = live.shifts.length;
-          return OwnerListHeader(
-            title: '${items.length} ${items.length == 1 ? 'chofer' : 'choferes'}',
-            subtitle: [
-              driving == 0 ? 'Nadie en turno' : (driving == 1 ? '1 en turno ahora' : '$driving en turno ahora'),
-              if (off > 0) '$off sin acceso',
-            ].join(' · '),
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OwnerListHeader(
+                title: '${items.length} ${items.length == 1 ? 'chofer' : 'choferes'}',
+                subtitle: [
+                  driving == 0 ? 'Nadie en turno' : (driving == 1 ? '1 en turno ahora' : '$driving en turno ahora'),
+                  if (off > 0) '$off sin acceso',
+                ].join(' · '),
+              ),
+              const SizedBox(height: 12),
+              const AssignmentModeCard(),
+            ],
           );
         },
-        itemBuilder: (ctx, d) => _DriverRow(driver: d, shift: live.byDriver(d.id)),
+        itemBuilder: (ctx, d) => _DriverRow(driver: d, shift: live.byDriver(d.id), ownerAssigns: ownerAssigns),
       );
   }
 }
@@ -57,8 +66,11 @@ class DriversTab extends ConsumerWidget {
 /// Chofer como fila abierta: avatar con iniciales, nombre y usuario, el interruptor de acceso a la
 /// derecha y, debajo, las acciones. Sin tarjeta: solo el fondo y una línea fina entre filas.
 class _DriverRow extends ConsumerStatefulWidget {
-  const _DriverRow({required this.driver, this.shift});
+  const _DriverRow({required this.driver, this.shift, this.ownerAssigns = false});
   final DriverItem driver;
+
+  /// El dueño asigna las unidades: se muestra su unidad asignada y el botón para asignar o cambiar.
+  final bool ownerAssigns;
 
   /// Turno abierto del chofer (null: no está manejando ahora).
   final LiveShift? shift;
@@ -90,7 +102,7 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
 
     return Semantics(
       container: true,
-      label: '${d.name}, usuario ${d.login}, ${!d.active ? 'sin acceso' : (widget.shift == null ? 'con acceso' : 'en turno en ${widget.shift!.unitLabel}, lleva ${Money.spoken(widget.shift!.amountCents)}')}.',
+      label: '${d.name}, usuario ${d.login}, ${!d.active ? 'sin acceso' : (widget.shift == null ? 'con acceso' : 'en turno en ${widget.shift!.unitLabel}, lleva ${Money.spoken(widget.shift!.amountCents)}')}.${widget.ownerAssigns && d.active ? (d.assignedUnit == null ? ' Sin unidad asignada.' : ' Unidad asignada: ${d.assignedUnit!.label}, ${d.assignedUnit!.route}.') : ''}',
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
@@ -122,6 +134,19 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
                 ),
               ],
             ),
+            if (widget.ownerAssigns && d.active) ...[
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 70),
+                child: AssignStrip(
+                  label: 'UNIDAD ASIGNADA',
+                  value: d.assignedUnit == null ? 'Sin unidad asignada' : '${d.assignedUnit!.label} · ${d.assignedUnit!.route}',
+                  assigned: d.assignedUnit != null,
+                  actionLabel: d.assignedUnit == null ? 'Asignar unidad' : 'Cambiar unidad',
+                  onAction: () => openAssignUnitSheet(context, d),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.only(left: 70),

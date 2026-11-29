@@ -702,3 +702,82 @@ describe("usuarios de choferes por dueño", () => {
     assert.deepEqual(rs.map((r) => r.status).sort(), [201, 409, 409]);
   });
 });
+
+describe("asignación de unidades por el dueño", () => {
+  let owner, unitA, unitB, driver1, driver2, d1, d2;
+
+  before(async () => {
+    owner = (await call("POST", "/api/auth/register-owner", { body: { name: "Dueño Asigna", login: "duenoasigna", secret: "contraseña-segura" } })).body.token;
+    await call("PUT", "/api/owner/settings", { token: owner, body: { clabe: "012180000000000905", peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
+    unitA = (await call("POST", "/api/owner/units", { token: owner, body: { label: "Unidad A", route: "Ruta 1", fareCents: 1000 } })).body;
+    unitB = (await call("POST", "/api/owner/units", { token: owner, body: { label: "Unidad B", route: "Ruta 2", fareCents: 1400 } })).body;
+    d1 = (await call("POST", "/api/owner/drivers", { token: owner, body: { name: "Chofer Uno", login: "choferuno", pin: "1234" } })).body;
+    d2 = (await call("POST", "/api/owner/drivers", { token: owner, body: { name: "Chofer Dos", login: "choferdos", pin: "1234" } })).body;
+    driver1 = (await call("POST", "/api/auth/login", { body: { login: "choferuno", secret: "1234", role: "driver" } })).body.token;
+    driver2 = (await call("POST", "/api/auth/login", { body: { login: "choferdos", secret: "1234", role: "driver" } })).body.token;
+  });
+
+  it("por defecto los choferes escogen, y el dueño puede cambiar el modo", async () => {
+    assert.equal((await call("GET", "/api/owner/settings", { token: owner })).body.assignmentMode, "driver_choice");
+    const a = await call("GET", "/api/driver/assignment", { token: driver1 });
+    assert.deepEqual([a.body.mode, a.body.unit], ["driver_choice", null]);
+    assert.equal((await call("GET", "/api/driver/units", { token: driver1 })).body.units.length, 2);
+    assert.equal((await call("PUT", "/api/owner/assignment-mode", { token: owner, body: { mode: "otro" } })).status, 400);
+    const r = await call("PUT", "/api/owner/assignment-mode", { token: owner, body: { mode: "owner_assigns" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.assignmentMode, "owner_assigns");
+    // cambiar el modo no quita la verificación de cobro
+    assert.equal((await call("GET", "/api/owner/settings", { token: owner })).body.verification.status, "verified");
+  });
+
+  it("sin unidad asignada el chofer no puede empezar ni escoger", async () => {
+    assert.deepEqual((await call("GET", "/api/driver/units", { token: driver1 })).body.units, []);
+    assert.equal((await call("GET", "/api/driver/assignment", { token: driver1 })).body.unit, null);
+    const s = await call("POST", "/api/driver/shift", { token: driver1, body: { unitId: unitA.id } });
+    assert.equal(s.status, 409);
+  });
+
+  it("el dueño asigna desde el chofer o desde la unidad, y se ve en ambas listas", async () => {
+    const r = await call("PUT", `/api/owner/drivers/${d1.id}/unit`, { token: owner, body: { unitId: unitA.id } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.assignedUnit.label, "Unidad A");
+    assert.equal(r.body.assignedUnit.route, "Ruta 1");
+
+    const drivers = (await call("GET", "/api/owner/drivers", { token: owner })).body.drivers;
+    assert.equal(drivers.find((d) => d.id === d1.id).assignedUnit.id, unitA.id);
+    assert.equal(drivers.find((d) => d.id === d2.id).assignedUnit, null);
+    const units = (await call("GET", "/api/owner/units", { token: owner })).body.units;
+    assert.equal(units.find((u) => u.id === unitA.id).assignedDriver.name, "Chofer Uno");
+    assert.equal(units.find((u) => u.id === unitB.id).assignedDriver, null);
+
+    // una unidad tiene un solo chofer: al asignársela a otro, se mueve
+    assert.equal((await call("PUT", `/api/owner/drivers/${d2.id}/unit`, { token: owner, body: { unitId: unitA.id } })).status, 200);
+    const after = (await call("GET", "/api/owner/drivers", { token: owner })).body.drivers;
+    assert.equal(after.find((d) => d.id === d1.id).assignedUnit, null);
+    assert.equal(after.find((d) => d.id === d2.id).assignedUnit.id, unitA.id);
+    // y un dueño ajeno no puede asignar
+    const other = (await call("POST", "/api/auth/register-owner", { body: { name: "Otro Dueño", login: "otrodueno1", secret: "contraseña-segura" } })).body.token;
+    assert.equal((await call("PUT", `/api/owner/drivers/${d2.id}/unit`, { token: other, body: { unitId: unitA.id } })).status, 404);
+  });
+
+  it("el chofer asignado ve su unidad y solo puede empezar turno en ella", async () => {
+    await call("PUT", `/api/owner/drivers/${d1.id}/unit`, { token: owner, body: { unitId: unitB.id } });
+    const a = (await call("GET", "/api/driver/assignment", { token: driver1 })).body;
+    assert.deepEqual([a.mode, a.unit.label, a.unit.route, a.unit.fareCents], ["owner_assigns", "Unidad B", "Ruta 2", 1400]);
+    assert.deepEqual((await call("GET", "/api/driver/units", { token: driver1 })).body.units.map((u) => u.id), [unitB.id]);
+    assert.equal((await call("POST", "/api/driver/shift", { token: driver1, body: { unitId: unitA.id } })).status, 403); // intenta otra
+    const ok = await call("POST", "/api/driver/shift", { token: driver1, body: {} }); // sin elegir: usa la suya
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.shift.unit.id, unitB.id);
+    assert.equal((await call("DELETE", "/api/driver/shift", { token: driver1 })).status, 200);
+  });
+
+  it("quitar la asignación, y volver al modo en que escogen los choferes", async () => {
+    assert.equal((await call("PUT", `/api/owner/drivers/${d1.id}/unit`, { token: owner, body: { unitId: null } })).body.assignedUnit, null);
+    assert.equal((await call("GET", "/api/driver/assignment", { token: driver1 })).body.unit, null);
+    await call("PUT", "/api/owner/assignment-mode", { token: owner, body: { mode: "driver_choice" } });
+    assert.equal((await call("GET", "/api/driver/units", { token: driver1 })).body.units.length, 2);
+    assert.equal((await call("POST", "/api/driver/shift", { token: driver1, body: {} })).status, 400); // ahora sí debe escoger
+    assert.equal((await call("POST", "/api/driver/shift", { token: driver1, body: { unitId: unitA.id } })).status, 201);
+  });
+});

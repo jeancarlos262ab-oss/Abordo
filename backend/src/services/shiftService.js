@@ -1,5 +1,5 @@
 import { uniqueViolationOf } from "../db/errors.js";
-import { conflict, notFound } from "../lib/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { bearingDeg, distanceToPathM, haversineM } from "../lib/geo.js";
 
 const paymentView = (c) => ({ seq: c.paidSeq, id: c.id, amountCents: c.amountCents, paidAt: c.paidAt });
@@ -7,7 +7,7 @@ const paymentView = (c) => ({ seq: c.paidSeq, id: c.id, amountCents: c.amountCen
 /** Más lejos que esto del trazo de su ruta = la unidad va por otro camino. */
 export const OFF_ROUTE_M = 150;
 
-export function shiftService({ shifts, units, charges, routes, positions }) {
+export function shiftService({ shifts, units, charges, routes, positions, users, settings }) {
   const snapshot = async (shift) => {
     if (!shift) return { shift: null, totals: { count: 0, amountCents: 0 }, recent: [] };
     const [t, unit, recent, latestSeq] = await Promise.all([
@@ -24,12 +24,46 @@ export function shiftService({ shifts, units, charges, routes, positions }) {
     };
   };
 
+  const unitBrief = (u) => ({ id: u.id, label: u.label, route: u.route, fareCents: u.fareCents });
+
+  /** Cómo elige unidad este chofer: él mismo, o la que su dueño le asignó (null si todavía no tiene). */
+  async function assignmentOf(driver) {
+    const [s, fresh] = await Promise.all([settings.get(driver.ownerId), users.findById(driver.id)]);
+    const mode = s.assignmentMode;
+    if (mode !== "owner_assigns") return { mode, unit: null };
+    const unit = fresh?.assignedUnitId ? await units.findOwned(driver.ownerId, fresh.assignedUnitId) : null;
+    return { mode, unit: unit?.active ? unit : null };
+  }
+
   return {
+    /** Unidades que el chofer puede escoger: todas las activas, o solo la suya si el dueño las asigna. */
+    async availableUnits(driver) {
+      const a = await assignmentOf(driver);
+      if (a.mode === "owner_assigns") return a.unit ? [unitBrief(a.unit)] : [];
+      return (await units.list(driver.ownerId, { onlyActive: true })).map(unitBrief);
+    },
+
+    /** Para la pantalla de inicio del chofer: el modo y, si el dueño asigna, su unidad con ruta y pasaje. */
+    async assignment(driver) {
+      const a = await assignmentOf(driver);
+      return { mode: a.mode, unit: a.unit ? unitBrief(a.unit) : null };
+    },
+
     async current(driver) {
       return snapshot(await shifts.findOpenByDriver(driver.id));
     },
 
-    async start(driver, unitId) {
+    async start(driver, requestedUnitId) {
+      // Si el dueño asigna las unidades, el chofer solo puede abrir turno en la suya (y no hace falta que mande cuál).
+      const a = await assignmentOf(driver);
+      let unitId = requestedUnitId;
+      if (a.mode === "owner_assigns") {
+        if (!a.unit) throw conflict("Tu dueño todavía no te asigna una unidad. Avísale para que te asigne una.");
+        if (unitId != null && unitId !== a.unit.id) throw forbidden("Tu dueño te asignó otra unidad.");
+        unitId = a.unit.id;
+      } else if (unitId == null) {
+        throw badRequest("Elige una unidad para empezar el turno.");
+      }
       const unit = await units.findOwned(driver.ownerId, unitId);
       if (!unit?.active) throw notFound("Esa unidad no está disponible.");
       if (await shifts.findOpenByDriver(driver.id)) throw conflict("Ya tienes un turno abierto.");

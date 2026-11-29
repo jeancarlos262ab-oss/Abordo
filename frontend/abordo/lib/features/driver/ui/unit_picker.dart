@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/bus_image.dart';
+import '../../../core/widgets/fade_slide_in.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
@@ -46,6 +48,29 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
 
   @override
   Widget build(BuildContext context) {
+    // Si el dueño asigna las unidades, el chofer no escoge: ve su unidad y el botón de empezar.
+    // Si no, escoge de la lista como siempre.
+    return AsyncValueView<DriverAssignment>(
+      value: ref.watch(driverAssignmentProvider),
+      onRetry: () => ref.invalidate(driverAssignmentProvider),
+      data: (a) => a.ownerAssigns ? _assigned(context, a) : _choice(context),
+    );
+  }
+
+  /// El dueño asignó la unidad: resumen de sus datos y un solo botón centrado para empezar el turno.
+  Widget _assigned(BuildContext context, DriverAssignment a) {
+    final unit = a.unit;
+    if (unit == null) {
+      return const MessageView(
+        icon: AppIcons.busOutlined,
+        message: 'Tu dueño todavía no te asigna una unidad. Cuando lo haga, aparecerá aquí para que empieces tu turno.',
+      );
+    }
+    return _AssignedUnit(unit: unit, busy: _busy, onStart: () => _start(unit));
+  }
+
+  /// El chofer escoge su unidad.
+  Widget _choice(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final p = context.palette;
     final units = ref.watch(driverUnitsProvider);
@@ -63,10 +88,13 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
               ? const MessageView(icon: AppIcons.busOutlined, message: 'Tu dueño todavía no registra unidades. Avísale para que las agregue.')
               : Column(
                   children: [
-                    for (final u in list)
+                    for (var i = 0; i < list.length; i++)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _UnitTicket(unit: u, onTap: _busy ? () {} : () => _start(u)),
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: FadeSlideIn(
+                          delay: Duration(milliseconds: 60 * i.clamp(0, 6)),
+                          child: _UnitTicket(unit: list[i], onTap: _busy ? () {} : () => _start(list[i])),
+                        ),
                       ),
                   ],
                 ),
@@ -76,112 +104,213 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
   }
 }
 
-/// Unidad como boleto compacto de dos columnas: datos y EMPEZAR a la izquierda, el bus a la derecha,
-/// separados por una línea vertical punteada con muescas.
-class _UnitTicket extends StatelessWidget {
-  const _UnitTicket({required this.unit, required this.onTap});
+/// Unidad asignada por el dueño: resumen de sus datos (nombre, ruta y pasaje) y el botón de empezar, centrado.
+class _AssignedUnit extends StatelessWidget {
+  const _AssignedUnit({required this.unit, required this.busy, required this.onStart});
   final ShiftUnit unit;
-  final VoidCallback onTap;
-
-  static const _busW = 88.0;
+  final bool busy;
+  final VoidCallback onStart;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Tu unidad de hoy', style: text.headlineMedium, textAlign: TextAlign.center),
+        const SizedBox(height: 6),
+        Text('Tu dueño te la asignó. Revisa los datos y empieza tu turno.', style: text.bodyLarge?.copyWith(color: p.muted), textAlign: TextAlign.center),
+        const SizedBox(height: 20),
+        FadeSlideIn(
+          child: Semantics(
+            container: true,
+            label: '${unit.label}, ruta ${unit.route}, pasaje ${Money.spoken(unit.fareCents)}.',
+            excludeSemantics: true,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+              decoration: BoxDecoration(
+                color: p.card,
+                borderRadius: BorderRadius.circular(Dimens.rLg),
+                border: Border.all(color: p.text.withOpacity(dark ? .16 : .12), width: 1.2),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: 120,
+                    height: 96,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: p.field, borderRadius: BorderRadius.circular(Dimens.rMd)),
+                    child: const FittedBox(fit: BoxFit.contain, child: BusImage(width: 150)),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(unit.label, style: text.headlineSmall, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 16),
+                  Divider(height: 1, color: p.text.withOpacity(.12)),
+                  const SizedBox(height: 14),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: _Fact(icon: AppIcons.path, label: 'RUTA', value: unit.route)),
+                        VerticalDivider(width: 24, thickness: 1, color: p.text.withOpacity(.12)),
+                        Expanded(child: _Fact(icon: AppIcons.money, label: 'PASAJE', value: Money.format(unit.fareCents), tabularValue: true)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: AppButton(label: 'Empezar turno', icon: AppIcons.playCircle, loading: busy, onPressed: busy ? null : onStart),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Fact extends StatelessWidget {
+  const _Fact({required this.icon, required this.label, required this.value, this.tabularValue = false});
+  final IconData icon;
+  final String label;
+  final String value;
+  final bool tabularValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final muted = context.palette.muted;
+    final style = tabularValue ? tabular(text.titleLarge) : text.titleLarge;
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 14, color: muted),
+            const SizedBox(width: 5),
+            Text(label, style: text.labelSmall?.copyWith(color: muted)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(value, style: style, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ],
+    );
+  }
+}
+
+/// Unidad como boleto en barra: a la izquierda el bus en un recuadro, el nombre y la ruta;
+/// a la derecha el precio y, separado por una línea punteada con muescas, el talón blanco con el botón de play.
+class _UnitTicket extends StatelessWidget {
+  const _UnitTicket({required this.unit, required this.onTap});
+  final ShiftUnit unit;
+  final VoidCallback onTap;
+
+  static const _stubW = 88.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final p = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Botón de play: círculo tinta con icono blanco en claro; rosa con icono tinta en oscuro.
+    final playBg = dark ? AppColors.rose : AppColors.ink;
+    final playIcon = dark ? AppColors.ink : Colors.white;
+    const clipper = _TicketClipper(stubWidth: _stubW);
+
     return Semantics(
       button: true,
       label: '${unit.label}, ${unit.route}, pasaje ${Money.spoken(unit.fareCents)}. Toca para empezar el turno.',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
+      child: CustomPaint(
+        foregroundPainter: _TicketBorderPainter(clipper: clipper, color: p.text.withOpacity(dark ? .16 : .12)),
         child: ClipPath(
-          clipper: const _SplitClipper(rightWidth: _busW),
-          child: Container(
+          clipper: clipper,
+          child: Material(
             color: p.card,
-            child: Stack(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 12, 10, 12),
-                        child: LayoutBuilder(
-                          builder: (context, box) => IntrinsicHeight(
-                            child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Texto: título arriba, ruta y precio abajo. Ocupa solo lo que mide (máx. 60 %).
-                            ConstrainedBox(
-                              constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
-                              child: IntrinsicWidth(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(unit.label, style: text.titleLarge, overflow: TextOverflow.ellipsis),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(AppIcons.path, size: 16, color: p.muted),
-                                      const SizedBox(width: 5),
-                                      Flexible(child: Text(unit.route, style: text.bodyMedium?.copyWith(color: p.muted), overflow: TextOverflow.ellipsis)),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(Money.format(unit.fareCents), style: tabular(text.titleLarge)),
-                                ],
+            child: InkWell(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 108),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Cuerpo del boleto.
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+                          child: Row(
+                            children: [
+                              // Bus en un recuadro suave.
+                              Container(
+                                width: 68,
+                                height: 68,
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(color: p.field, borderRadius: BorderRadius.circular(Dimens.rMd)),
+                                child: const FittedBox(fit: BoxFit.contain, child: BusImage(width: 150)),
                               ),
-                              ),
-                            ),
-                            // Bus chico: nunca más alto que el bloque de título, ruta y precio; centrado en el espacio libre.
-                            Expanded(
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(left: 8),
-                                      child: FittedBox(fit: BoxFit.contain, child: BusImage(width: 150)),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(unit.label, style: text.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Icon(AppIcons.path, size: 15, color: p.muted),
+                                        const SizedBox(width: 5),
+                                        Expanded(child: Text(unit.route, style: text.bodyMedium?.copyWith(color: p.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                                      ],
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                              ),
+                              // Pasaje a la derecha, centrado a la altura entre la unidad y la ruta, sin fondo.
+                              const SizedBox(width: 8),
+                              Text(Money.format(unit.fareCents), style: tabular(text.titleLarge)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Talón blanco con la acción.
+                      SizedBox(
+                        width: _stubW,
+                        child: Stack(
+                          children: [
+                            Positioned(
+                              left: 0,
+                              top: 14,
+                              bottom: 14,
+                              width: 2,
+                              child: CustomPaint(painter: _VDashPainter(p.text.withOpacity(.25))),
+                            ),
+                            Center(
+                              child: Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(color: playBg, shape: BoxShape.circle),
+                                child: Icon(AppIcons.play, size: 28, color: playIcon),
                               ),
                             ),
                           ],
                         ),
-                        ),
-                        ),
                       ),
-                    ),
-                    const SizedBox(width: _busW),
-                  ],
-                ),
-                Positioned(
-                  right: _busW,
-                  top: 14,
-                  bottom: 14,
-                  child: SizedBox(width: 2, child: CustomPaint(painter: _VDashPainter(p.text.withOpacity(.25)))),
-                ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: _busW,
-                  child: Center(
-                    child: Container(
-                      width: 60,
-                      height: 60,
-                      decoration: const BoxDecoration(color: AppColors.ink, shape: BoxShape.circle),
-                      child: const Icon(AppIcons.play, size: 30, color: Colors.white),
-                    ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -190,26 +319,50 @@ class _UnitTicket extends StatelessWidget {
   }
 }
 
-/// Tarjeta redondeada con dos muescas semicirculares (arriba y abajo) sobre la línea que separa las columnas.
-class _SplitClipper extends CustomClipper<Path> {
-  const _SplitClipper({required this.rightWidth});
-  final double rightWidth;
+/// Contorno del boleto: rectángulo redondeado con dos muescas semicirculares (arriba y abajo) sobre la línea del talón.
+Path _ticketPath(Size size, double stubWidth) {
+  const n = 10.0;
+  final x = size.width - stubWidth;
+  final shape = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(Dimens.rLg)));
+  final holes = Path()
+    ..addOval(Rect.fromCircle(center: Offset(x, 0), radius: n))
+    ..addOval(Rect.fromCircle(center: Offset(x, size.height), radius: n));
+  return Path.combine(PathOperation.difference, shape, holes);
+}
+
+class _TicketClipper extends CustomClipper<Path> {
+  const _TicketClipper({required this.stubWidth});
+  final double stubWidth;
 
   @override
-  Path getClip(Size size) {
-    const n = 10.0;
-    final x = size.width - rightWidth + 1;
-    final shape = Path()..addRRect(RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(Dimens.rLg)));
-    final holes = Path()
-      ..addOval(Rect.fromCircle(center: Offset(x, 0), radius: n))
-      ..addOval(Rect.fromCircle(center: Offset(x, size.height), radius: n));
-    return Path.combine(PathOperation.difference, shape, holes);
+  Path getClip(Size size) => _ticketPath(size, stubWidth);
+
+  @override
+  bool shouldReclip(_TicketClipper old) => old.stubWidth != stubWidth;
+}
+
+/// Línea fina que sigue el contorno recortado (con las muescas), para que el boleto no se pierda con el fondo.
+class _TicketBorderPainter extends CustomPainter {
+  const _TicketBorderPainter({required this.clipper, required this.color});
+  final _TicketClipper clipper;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPath(
+      clipper.getClip(size),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = color,
+    );
   }
 
   @override
-  bool shouldReclip(_SplitClipper old) => old.rightWidth != rightWidth;
+  bool shouldRepaint(_TicketBorderPainter old) => old.color != color || old.clipper.stubWidth != clipper.stubWidth;
 }
 
+/// Línea vertical punteada que separa el talón.
 class _VDashPainter extends CustomPainter {
   const _VDashPainter(this.color);
   final Color color;

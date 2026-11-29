@@ -8,6 +8,9 @@ class DriverRepository {
   Future<List<ShiftUnit>> units() async =>
       [for (final u in (await _api.get('/driver/units'))['units'] as List) ShiftUnit.fromJson(u as Map<String, dynamic>)];
 
+  /// Modo de asignación del dueño y, si él asigna, la unidad de este chofer.
+  Future<DriverAssignment> assignment() async => DriverAssignment.fromJson(await _api.get('/driver/assignment'));
+
   Future<ShiftState> current() async => ShiftState.fromJson(await _api.get('/driver/shift'));
   Future<ShiftState> start(int unitId) async => ShiftState.fromJson(await _api.post('/driver/shift', body: {'unitId': unitId}));
 

@@ -56,6 +56,11 @@ export function ownerRoutes({ ownerService, reportService, config }) {
     wrap(async (req, res) => res.json(await ownerService.saveSettings(owner(req), req.valid.body))),
   );
 
+  // Quién escoge la unidad del turno. No toca los datos de cobro, así que no reinicia la verificación.
+  r.put("/assignment-mode", validate({ body: z.object({ mode: z.enum(["driver_choice", "owner_assigns"]) }) }), wrap(async (req, res) =>
+    res.json(await ownerService.setAssignmentMode(owner(req), req.valid.body.mode)),
+  ));
+
   // Reintenta la verificación sin cambiar nada (p. ej. si pey no respondía). Normalmente no hace falta: se reintenta sola.
   r.post("/verification", verifyLimiter, wrap(async (req, res) => res.json(await ownerService.verifyNow(owner(req)))));
 
@@ -87,6 +92,11 @@ export function ownerRoutes({ ownerService, reportService, config }) {
   );
   r.patch("/drivers/:id", verified, validate({ params: id, body: z.object({ ...driverFields, active: z.boolean() }).partial() }), wrap(async (req, res) =>
     res.json(await ownerService.updateDriver(owner(req), req.valid.params.id, req.valid.body)),
+  ));
+
+  // Asignar (o quitar con unitId null) la unidad de un chofer. Lo usan la pestaña de choferes y la de unidades.
+  r.put("/drivers/:id/unit", validate({ params: id, body: z.object({ unitId: z.number().int().positive().max(INT4_MAX).nullable() }) }), wrap(async (req, res) =>
+    res.json(await ownerService.assignUnit(owner(req), req.valid.params.id, req.valid.body.unitId)),
   ));
 
   // En vivo: choferes con turno abierto. La app lo consulta cada pocos segundos; nunca se cachea.

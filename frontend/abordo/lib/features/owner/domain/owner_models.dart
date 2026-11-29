@@ -26,6 +26,7 @@ class OwnerSettings {
     required this.peyConfigured,
     required this.peyKeyHint,
     required this.verification,
+    this.assignmentMode = 'driver_choice',
   });
 
   factory OwnerSettings.fromJson(Map<String, dynamic> j) => OwnerSettings(
@@ -34,6 +35,7 @@ class OwnerSettings {
         peyConfigured: j['peyConfigured'] as bool,
         peyKeyHint: j['peyKeyHint'] as String,
         verification: OwnerVerification.fromJson(j['verification'] as Map<String, dynamic>?),
+        assignmentMode: (j['assignmentMode'] as String?) ?? 'driver_choice',
       );
 
   final String businessName;
@@ -41,6 +43,10 @@ class OwnerSettings {
   final bool peyConfigured;
   final String peyKeyHint;
   final OwnerVerification verification;
+
+  /// Quién escoge la unidad del turno: `driver_choice` (cada chofer la escoge) u `owner_assigns` (el dueño se la asigna).
+  final String assignmentMode;
+  bool get ownerAssigns => assignmentMode == 'owner_assigns';
 
   /// Pasos pendientes para poder cobrar, en palabras sencillas.
   List<String> get missing => [if (clabe.isEmpty) 'Tu cuenta CLABE', if (!peyConfigured) 'Tus llaves de pey'];
@@ -58,6 +64,7 @@ class OwnerUnit {
     required this.fareCents,
     required this.active,
     required this.qrContent,
+    this.assignedDriver,
   });
 
   factory OwnerUnit.fromJson(Map<String, dynamic> j) => OwnerUnit(
@@ -69,6 +76,7 @@ class OwnerUnit {
         fareCents: j['fareCents'] as int,
         active: j['active'] as bool,
         qrContent: j['qrContent'] as String,
+        assignedDriver: j['assignedDriver'] == null ? null : AssignedDriver.fromJson(j['assignedDriver'] as Map<String, dynamic>),
       );
 
   final int id;
@@ -82,20 +90,54 @@ class OwnerUnit {
   final bool active;
   final String qrContent;
 
+  /// Chofer al que el dueño le asignó esta unidad (null: sin chofer asignado).
+  final AssignedDriver? assignedDriver;
+
   /// "123456" -> "123 456", más fácil de leer y de teclear.
   String get spacedCode => code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
 }
 
-class DriverItem {
-  const DriverItem({required this.id, required this.name, required this.login, required this.active});
+/// Chofer que tiene asignada una unidad (lo que una unidad muestra de su chofer).
+class AssignedDriver {
+  const AssignedDriver({required this.id, required this.name});
 
-  factory DriverItem.fromJson(Map<String, dynamic> j) =>
-      DriverItem(id: j['id'] as int, name: j['name'] as String, login: j['login'] as String, active: j['active'] as bool);
+  factory AssignedDriver.fromJson(Map<String, dynamic> j) => AssignedDriver(id: j['id'] as int, name: j['name'] as String);
+
+  final int id;
+  final String name;
+}
+
+/// Unidad asignada a un chofer, con su ruta y pasaje (lo que un chofer muestra de su unidad).
+class AssignedUnit {
+  const AssignedUnit({required this.id, required this.label, required this.route, required this.fareCents});
+
+  factory AssignedUnit.fromJson(Map<String, dynamic> j) =>
+      AssignedUnit(id: j['id'] as int, label: j['label'] as String, route: j['route'] as String, fareCents: j['fareCents'] as int);
+
+  final int id;
+  final String label;
+  final String route;
+  final int fareCents;
+}
+
+class DriverItem {
+  const DriverItem({required this.id, required this.name, required this.login, required this.active, this.assignedUnit});
+
+  factory DriverItem.fromJson(Map<String, dynamic> j) => DriverItem(
+        id: j['id'] as int,
+        name: j['name'] as String,
+        login: j['login'] as String,
+        active: j['active'] as bool,
+        assignedUnit: j['assignedUnit'] == null ? null : AssignedUnit.fromJson(j['assignedUnit'] as Map<String, dynamic>),
+      );
 
   final int id;
   final String name;
   final String login;
   final bool active;
+
+  /// Unidad que el dueño le asignó (null: ninguna).
+  final AssignedUnit? assignedUnit;
 }
 
 /// Un chofer con turno abierto (ya está manejando y cobrando) y lo que lleva en ese turno.

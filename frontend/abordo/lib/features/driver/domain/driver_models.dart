@@ -10,6 +10,22 @@ class ShiftUnit {
   final int fareCents;
 }
 
+/// Cómo elige unidad este chofer: él mismo (`driver_choice`) o la que su dueño le asigna (`owner_assigns`).
+/// Si el dueño asigna y todavía no le asignó ninguna, `unit` es null.
+class DriverAssignment {
+  const DriverAssignment({required this.mode, this.unit});
+
+  factory DriverAssignment.fromJson(Map<String, dynamic> j) => DriverAssignment(
+        mode: (j['mode'] as String?) ?? 'driver_choice',
+        unit: j['unit'] == null ? null : ShiftUnit.fromJson(j['unit'] as Map<String, dynamic>),
+      );
+
+  final String mode;
+  final ShiftUnit? unit;
+
+  bool get ownerAssigns => mode == 'owner_assigns';
+}
+
 class ShiftPayment {
   const ShiftPayment({required this.seq, required this.id, required this.amountCents, required this.paidAt});
 

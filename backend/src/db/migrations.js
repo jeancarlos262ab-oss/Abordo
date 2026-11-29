@@ -200,4 +200,12 @@ export const MIGRATIONS = [
   ALTER TABLE charges ADD COLUMN trip_end_reason TEXT;
   CREATE INDEX idx_charges_shift_active_trip ON charges (shift_id) WHERE status = 'paid' AND trip_finished_at IS NULL;
   `,
+  /* 11 · asignación de unidades: el dueño decide si los choferes escogen unidad o si él se las asigna */
+  `
+  -- 'driver_choice' = el chofer escoge su unidad al empezar turno; 'owner_assigns' = solo puede usar la que el dueño le asignó.
+  ALTER TABLE owner_settings ADD COLUMN assignment_mode TEXT NOT NULL DEFAULT 'driver_choice' CHECK (assignment_mode IN ('driver_choice','owner_assigns'));
+  -- Unidad asignada a cada chofer (una por chofer) y un solo chofer por unidad.
+  ALTER TABLE users ADD COLUMN assigned_unit_id INTEGER REFERENCES units(id);
+  CREATE UNIQUE INDEX uq_driver_assigned_unit ON users (assigned_unit_id) WHERE assigned_unit_id IS NOT NULL;
+  `,
 ];

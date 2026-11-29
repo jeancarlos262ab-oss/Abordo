@@ -13,9 +13,10 @@ const toSettings = (r) => ({
   verificationReason: r.verification_reason,
   suspendedAt: iso(r.suspended_at),
   firstVerifiedAt: iso(r.first_verified_at),
+  assignmentMode: r.assignment_mode ?? "driver_choice",
 });
 const empty = (ownerId) =>
-  toSettings({ owner_id: ownerId, business_name: "", clabe: "", pey_api_key_enc: null, pey_secret_enc: null, pey_key_hint: "", cred_rev: 0, verified_at: null, verified_holder: null, verification_reason: null, suspended_at: null, first_verified_at: null });
+  toSettings({ owner_id: ownerId, business_name: "", clabe: "", pey_api_key_enc: null, pey_secret_enc: null, pey_key_hint: "", cred_rev: 0, verified_at: null, verified_holder: null, verification_reason: null, suspended_at: null, first_verified_at: null, assignment_mode: "driver_choice" });
 
 export function settingsRepo(db) {
   return {
@@ -73,6 +74,16 @@ export function settingsRepo(db) {
         ),
       );
       return r && toSettings(r);
+    },
+
+    /** Quién escoge la unidad del turno: 'driver_choice' o 'owner_assigns'. No toca la verificación de cobro. */
+    async setAssignmentMode(ownerId, mode) {
+      const { rows } = await db.query(
+        `INSERT INTO owner_settings (owner_id, assignment_mode) VALUES ($1, $2)
+         ON CONFLICT (owner_id) DO UPDATE SET assignment_mode = EXCLUDED.assignment_mode RETURNING *`,
+        [ownerId, mode],
+      );
+      return toSettings(rows[0]);
     },
 
     isClabeBlocked: async (clabe) => !!first(await db.query("SELECT 1 FROM blocked_clabes WHERE clabe = $1", [clabe])),

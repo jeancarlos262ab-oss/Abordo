@@ -59,7 +59,7 @@ export function createApp({ config, db, log = console, pey = createPeyClient(con
 
   app.use("/api/auth", authRoutes({ authService: auth, authenticate }));
   app.use("/api/public", publicRoutes({ units: repos.units, routes: repos.routes, positions: repos.positions, ownerService: owners, chargeService: charges, trustService: trusts, optionalAuth: optionalAuthenticate(auth) }));
-  app.use("/api/driver", authenticate, requireRole("driver"), driverRoutes({ units: repos.units, shiftService: shifts }));
+  app.use("/api/driver", authenticate, requireRole("driver"), driverRoutes({ shiftService: shifts }));
   app.use("/api/passenger", authenticate, requireRole("passenger"), passengerRoutes({ passengerService: passengerSvc, chargeService: charges }));
   app.use("/api/owner", authenticate, requireRole("owner"), ownerRoutes({ ownerService: owners, reportService: reports, config }));
 
