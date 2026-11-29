@@ -10,6 +10,7 @@ class LiveBus {
     this.routeId,
     this.offRoute = false,
     this.stale = false,
+    this.updatedAt,
   });
 
   /// Del panel del dueño: `position` de un turno en `GET /owner/live`.
@@ -23,6 +24,7 @@ class LiveBus {
         routeId: routeId,
         offRoute: pos['offRoute'] == true,
         stale: pos['stale'] == true,
+        updatedAt: pos['updatedAt'] as String?,
       );
 
   /// Del mapa de pasajeros: un elemento de `GET /public/routes/live` o `bus` de `GET /public/units/:code/live`.
@@ -53,4 +55,7 @@ class LiveBus {
 
   /// Hace rato que no manda su ubicación (solo lo ve el dueño).
   final bool stale;
+
+  /// Cuándo llegó la última posición, en ISO UTC (solo lo ve el dueño).
+  final String? updatedAt;
 }

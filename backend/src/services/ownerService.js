@@ -3,6 +3,17 @@ import { isValidClabe } from "../lib/clabe.js";
 import { AppError, badRequest, conflict, notFound } from "../lib/errors.js";
 import { namesMatch } from "../lib/names.js";
 
+const DRIVER_TAKEN = "Ya tienes un chofer con ese usuario. Elige otro.";
+
+/** Marca corta y segura del dueño para armar usuarios de choferes: "Combis Lucía" → "combislucia". */
+const ownerTag = (login) =>
+  String(login ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 15);
+
 /** Por qué una cuenta no pasó la verificación, en palabras para el dueño. */
 const REASON_TEXT = {
   invalid_clabe: "La CLABE no es válida. Revisa los 18 dígitos.",
@@ -196,15 +207,33 @@ export function ownerService({ users, units, routes, settings, vault, auth, conf
     async listDrivers(ownerId) {
       return (await users.listDrivers(ownerId)).map(driverView);
     },
+    /**
+     * El usuario del chofer solo tiene que ser único entre SUS choferes: que otro dueño (o un pasajero) ya use
+     * "juan" no es asunto de este dueño. Como el inicio de sesión sigue siendo global, si el usuario ya lo tiene
+     * otra cuenta se le asigna una variante ("juan.combislucia", y en último caso "juan.<id del dueño>") y se
+     * devuelve el usuario final para que el dueño se lo dé al chofer.
+     */
     async createDriver(ownerId, { name, login, pin }) {
-      if (await users.findByLogin(login)) throw conflict("Ese usuario ya existe. Prueba con otro.");
+      const owner = await users.findById(ownerId);
+      const tag = ownerTag(owner?.login);
+      const candidates = [login, ...(tag ? [`${login}.${tag}`] : []), `${login}.${ownerId}`];
+      const ownDriver = (u) => u?.role === "driver" && u.ownerId === ownerId;
       const secretHash = await auth.hash(pin);
-      try {
-        return driverView(await users.create({ role: "driver", ownerId, name, login, secretHash }));
-      } catch (err) {
-        if (uniqueViolationOf(err) === "uq_users_login") throw conflict("Ese usuario ya existe. Prueba con otro.");
-        throw err;
+      for (const candidate of candidates) {
+        const holder = await users.findByLogin(candidate);
+        if (holder) {
+          if (ownDriver(holder)) throw conflict(DRIVER_TAKEN);
+          continue; // lo usa otra cuenta: se prueba la siguiente variante
+        }
+        try {
+          return driverView(await users.create({ role: "driver", ownerId, name, login: candidate, secretHash }));
+        } catch (err) {
+          if (uniqueViolationOf(err) !== "uq_users_login") throw err;
+          // Alguien lo tomó justo ahora. Si fue otra petición de este mismo dueño es un repetido; si no, siguiente variante.
+          if (ownDriver(await users.findByLogin(candidate))) throw conflict(DRIVER_TAKEN);
+        }
       }
+      throw conflict("Ese usuario ya existe. Prueba con otro.");
     },
     async updateDriver(ownerId, id, { name, active, pin }) {
       if (!(await users.findDriver(ownerId, id))) throw notFound("No encontramos a ese chofer.");

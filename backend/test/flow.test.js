@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { createHmac } from "node:crypto";
 import { createApp } from "../src/app.js";
-import { isValidClabe } from "../src/lib/clabe.js";
+import { clabeControlDigit, isValidClabe } from "../src/lib/clabe.js";
 import { namesMatch } from "../src/lib/names.js";
 import { AppError } from "../src/lib/errors.js";
 import { MockPeyClient } from "../src/pey/MockPeyClient.js";
@@ -591,5 +591,63 @@ describe("anti-suplantación de ruta", () => {
       const code = (await call("POST", "/api/owner/units", { at, token, body: { label: "U1", route: "Ruta 52" } })).body.code;
       assert.equal((await call("GET", `/api/public/units/${code}`, { at })).body.payeeName, "GARCIA LOPEZ MARIA");
     } finally { srv.close(); }
+  });
+});
+
+describe("usuarios de choferes por dueño", () => {
+  const clabeN = (n) => {
+    const first17 = `0121809000${String(n).padStart(7, "0")}`;
+    return first17 + clabeControlDigit(first17);
+  };
+  const register = async (login, role = "owner") => {
+    const path = role === "owner" ? "/api/auth/register-owner" : "/api/auth/register-passenger";
+    const r = await call("POST", path, { body: { name: `Persona ${login}`, login, secret: "contraseña-segura" } });
+    assert.equal(r.status, 201);
+    return r.body.token;
+  };
+  // Un dueño con cuenta verificada (crear choferes lo exige).
+  const verifiedOwner = async (login, clabe) => {
+    const token = await register(login);
+    const s = await call("PUT", "/api/owner/settings", { token, body: { businessName: `Negocio ${login}`, clabe, peyApiKey: "pey_key_abcdef1234", peyApiSecret: "pey_secret_123456" } });
+    assert.equal(s.status, 200);
+    assert.equal(s.body.verification.status, "verified");
+    return token;
+  };
+  const newDriver = (token, login) => call("POST", "/api/owner/drivers", { token, body: { name: "Chofer Prueba", login, pin: "1234" } });
+  const loginAs = (login) => call("POST", "/api/auth/login", { body: { login, secret: "1234", role: "driver" } });
+
+  it("el mismo usuario de chofer en dos dueños distintos ya no se rechaza", async () => {
+    const a = await verifiedOwner("duenoa", clabeN(1));
+    const b = await verifiedOwner("duenob", clabeN(2));
+    const da = await newDriver(a, "juan");
+    const db2 = await newDriver(b, "juan");
+    assert.equal(da.status, 201);
+    assert.equal(db2.status, 201);
+    assert.equal(da.body.login, "juan");
+    assert.equal(db2.body.login, "juan.duenob"); // variante: el inicio de sesión sigue siendo global
+    assert.equal((await loginAs("juan")).status, 200);
+    assert.equal((await loginAs("juan.duenob")).status, 200);
+  });
+
+  it("si un pasajero ya usa ese usuario, el chofer recibe una variante en vez de un error", async () => {
+    const o = await verifiedOwner("duenoc", clabeN(3));
+    await register("pepe", "passenger");
+    const d = await newDriver(o, "Pepe");
+    assert.equal(d.status, 201);
+    assert.equal(d.body.login, "Pepe.duenoc");
+  });
+
+  it("repetir un usuario dentro de los choferes del mismo dueño sí se rechaza, con un mensaje claro", async () => {
+    const o = await verifiedOwner("duenod", clabeN(4));
+    assert.equal((await newDriver(o, "lalo")).status, 201);
+    const again = await newDriver(o, "LALO");
+    assert.equal(again.status, 409);
+    assert.match(again.body.error.message, /Ya tienes un chofer/);
+  });
+
+  it("dos altas simultáneas del mismo usuario por el mismo dueño: una gana y la otra recibe 409", async () => {
+    const o = await verifiedOwner("duenoe", clabeN(5));
+    const rs = await Promise.all([1, 2, 3].map(() => newDriver(o, "paralelo")));
+    assert.deepEqual(rs.map((r) => r.status).sort(), [201, 409, 409]);
   });
 });

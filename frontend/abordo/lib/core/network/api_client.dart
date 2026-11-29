@@ -3,7 +3,6 @@ import 'package:dio/dio.dart';
 import '../config/app_config.dart';
 import 'api_exception.dart';
 import 'network_activity.dart';
-import 'network_activity.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -73,7 +72,8 @@ class ApiClient {
     if (error is Map && error['message'] is String) {
       return ApiException(error['message'] as String, status: status, code: error['code'] as String?);
     }
-    if (status == 409) return ApiException('Ese usuario ya existe. Elige otro.', status: status, code: 'duplicate');
+    // Un 409 sin mensaje del servidor no dice qué chocó: no se asume que sea un usuario repetido.
+    if (status == 409) return ApiException('Eso ya existe o está en uso. Revísalo e intenta de nuevo.', status: status, code: 'duplicate');
     return switch (e.type) {
       DioExceptionType.connectionError =>
         const ApiException('No hay conexión a internet. Revisa tu señal e intenta otra vez.'),

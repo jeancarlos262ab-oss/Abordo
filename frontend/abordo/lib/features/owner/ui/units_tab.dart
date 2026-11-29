@@ -19,6 +19,7 @@ import '../state/owner_providers.dart';
 import 'live_board.dart';
 import 'owner_widgets.dart';
 import 'route_access.dart';
+import 'unit_location_page.dart';
 import 'unit_qr_page.dart';
 
 Future<void> _openForm(BuildContext context, {OwnerUnit? unit}) => showFormSheet<void>(
@@ -123,7 +124,7 @@ class _RoutesBlock extends ConsumerWidget {
 }
 
 /// Una unidad como fila abierta: el vehículo con su nombre y ruta, el QR con el número y el precio,
-/// y tres acciones rápidas (imprimir, ver QR, editar). Todo directo sobre el fondo.
+/// y cuatro acciones rápidas (imprimir, ver QR, editar y ver su ubicación). Todo directo sobre el fondo.
 class _UnitCard extends StatefulWidget {
   const _UnitCard({required this.unit, this.shift});
   final OwnerUnit unit;
@@ -190,25 +191,29 @@ class _UnitCardState extends State<_UnitCard> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                // Acciones rápidas en la esquina superior derecha, junto al estado.
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      QuickAction(compact: true, icon: AppIcons.printer, label: 'Imprimir', semanticLabel: 'Imprimir QR en PDF', primary: true, loading: _printing, onTap: _print),
-                      const SizedBox(width: 8),
-                      QuickAction(
-                        compact: true,
-                        icon: AppIcons.qr,
-                        label: 'Ver QR',
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit))),
-                      ),
-                      const SizedBox(width: 8),
-                      QuickAction(compact: true, icon: AppIcons.pencil, label: 'Editar', onTap: () => _openForm(context, unit: unit)),
-                    ],
-                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Acciones rápidas: imprimir el QR, verlo, editar la unidad y ver dónde va ahora mismo.
+            Row(
+              children: [
+                QuickAction(compact: true, icon: AppIcons.printer, label: 'Imprimir', semanticLabel: 'Imprimir QR en PDF', primary: true, loading: _printing, onTap: _print),
+                const SizedBox(width: 10),
+                QuickAction(
+                  compact: true,
+                  icon: AppIcons.qr,
+                  label: 'Ver QR',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit))),
+                ),
+                const SizedBox(width: 10),
+                QuickAction(compact: true, icon: AppIcons.pencil, label: 'Editar', onTap: () => _openForm(context, unit: unit)),
+                const SizedBox(width: 10),
+                QuickAction(
+                  compact: true,
+                  icon: AppIcons.mapPin,
+                  label: 'Ubicación',
+                  semanticLabel: 'Ver dónde va ${unit.label} en el mapa',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitLocationPage(unit: unit))),
                 ),
               ],
             ),

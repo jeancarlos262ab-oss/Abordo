@@ -66,8 +66,9 @@ class OwnerRepository {
   // Choferes
   Future<List<DriverItem>> drivers() async => _list(await _api.get('/owner/drivers'), 'drivers', DriverItem.fromJson);
 
-  Future<void> createDriver({required String name, required String login, required String pin}) =>
-      _api.post('/owner/drivers', body: {'name': name, 'login': login, 'pin': pin});
+  /// Devuelve el chofer creado: su `login` puede traer una variante si el que se pidió ya lo usa otra cuenta.
+  Future<DriverItem> createDriver({required String name, required String login, required String pin}) async =>
+      DriverItem.fromJson(await _api.post('/owner/drivers', body: {'name': name, 'login': login, 'pin': pin}));
 
   Future<void> updateDriver(int id, {String? name, String? pin, bool? active}) => _api.patch('/owner/drivers/$id', body: {
         if (name != null) 'name': name,

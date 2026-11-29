@@ -167,20 +167,30 @@ class _DriverFormState extends ConsumerState<_DriverForm> with SubmitMixin<_Driv
 
   Future<void> _save() async {
     final repo = ref.read(ownerRepositoryProvider);
+    String? finalLogin; // el usuario con el que quedó (puede ser una variante del que se escribió)
     final ok = await submit(() async {
       final d = widget.driver;
       if (d == null) {
-        await repo.createDriver(name: _name.text.trim(), login: _login.text.trim(), pin: _pin.text);
+        finalLogin = (await repo.createDriver(name: _name.text.trim(), login: _login.text.trim(), pin: _pin.text)).login;
       } else {
         await repo.updateDriver(d.id, name: _name.text.trim(), pin: _pin.text, active: _active);
       }
     });
     if (ok && mounted) {
       ref.invalidate(driversProvider);
-      final login = _login.text.trim();
+      final asked = _login.text.trim();
+      final login = finalLogin ?? asked;
+      final changed = login.toLowerCase() != asked.toLowerCase();
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop();
-      if (!_editing) showMessageOn(messenger, 'Chofer creado. Dale su usuario "$login" y su PIN.');
+      if (!_editing) {
+        showMessageOn(
+          messenger,
+          changed
+              ? 'Chofer creado. Ese usuario ya lo usa otra cuenta, así que el suyo es "$login". Dale ese usuario y su PIN.'
+              : 'Chofer creado. Dale su usuario "$login" y su PIN.',
+        );
+      }
     }
   }
 
@@ -201,11 +211,12 @@ class _DriverFormState extends ConsumerState<_DriverForm> with SubmitMixin<_Driv
               validator: Validators.all([
                 Validators.minLength(3, 'El usuario'),
                 (v) => RegExp(r'^[\w.@-]+$').hasMatch(v!.trim()) ? null : 'Usa letras, números, punto o guion, sin espacios.',
-                // No se permiten usuarios repetidos (sin importar mayúsculas o minúsculas).
+                // Solo importan tus propios choferes (sin importar mayúsculas o minúsculas): si otra cuenta ya usa
+                // ese usuario, el servidor le asigna una variante y te dice cuál quedó.
                 (v) {
                   final taken = ref.read(driversProvider).valueOrNull ?? const <DriverItem>[];
                   final wanted = v!.trim().toLowerCase();
-                  return taken.any((d) => d.login.trim().toLowerCase() == wanted) ? 'Ese usuario ya existe. Elige otro.' : null;
+                  return taken.any((d) => d.login.trim().toLowerCase() == wanted) ? 'Ya tienes un chofer con ese usuario. Elige otro.' : null;
                 },
               ]),
             ),
