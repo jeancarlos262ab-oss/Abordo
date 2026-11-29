@@ -47,6 +47,7 @@ class Charge {
     this.routeStops = const [],
     this.paidAt,
     this.tripFinishedAt,
+    this.tripEndReason,
   });
 
   factory Charge.fromJson(Map<String, dynamic> j) => Charge(
@@ -62,6 +63,7 @@ class Charge {
         routePath: RoutePath.fromJson(j['routePath']),
         paidAt: j['paidAt'] as String?,
         tripFinishedAt: j['tripFinishedAt'] as String?,
+        tripEndReason: j['tripEndReason'] as String?,
         routeStops: [
           for (final e in (j['stops'] as List? ?? const []))
             if (e is Map<String, dynamic>) RouteStop.fromJson(e),
@@ -92,11 +94,17 @@ class Charge {
   /// Fecha ISO (UTC) en que el pasajero marcó el viaje como finalizado. Null con pago confirmado = viaje en curso.
   final String? tripFinishedAt;
 
+  /// Por qué terminó el viaje: 'driver_shift_ended' = el chofer cerró su turno; null = lo finalizó el pasajero.
+  final String? tripEndReason;
+
   bool get isFinal => status != ChargeStatus.pending;
 
   /// Pagado y todavía sin finalizar: el pasajero puede ver el estado del viaje.
   bool get tripActive => status == ChargeStatus.paid && tripFinishedAt == null;
   bool get tripFinished => status == ChargeStatus.paid && tripFinishedAt != null;
+
+  /// El viaje se cerró porque el chofer terminó su turno (no porque el pasajero lo marcara).
+  bool get endedByDriver => tripFinished && tripEndReason == 'driver_shift_ended';
 }
 
 
@@ -138,7 +146,7 @@ class PassengerProfile {
 
 /// Un pago del historial del pasajero.
 class PaymentItem {
-  const PaymentItem({required this.id, required this.status, required this.amountCents, required this.unitLabel, required this.route, required this.createdAt, this.tripStatus});
+  const PaymentItem({required this.id, required this.status, required this.amountCents, required this.unitLabel, required this.route, required this.createdAt, this.tripStatus, this.tripEndReason});
 
   factory PaymentItem.fromJson(Map<String, dynamic> j) => PaymentItem(
         id: j['id'] as String,
@@ -148,6 +156,7 @@ class PaymentItem {
         route: (j['route'] as String?) ?? '',
         createdAt: j['createdAt'] as String,
         tripStatus: j['tripStatus'] as String?,
+        tripEndReason: j['tripEndReason'] as String?,
       );
 
   final String id;
@@ -162,7 +171,11 @@ class PaymentItem {
   /// 'active' (viaje en curso), 'finished' o null (no se pagó).
   final String? tripStatus;
 
+  /// 'driver_shift_ended' si el chofer cerró su turno con el viaje en curso.
+  final String? tripEndReason;
+
   bool get tripActive => tripStatus == 'active';
+  bool get endedByDriver => tripStatus == 'finished' && tripEndReason == 'driver_shift_ended';
 }
 
 /// Historial: los pagos más recientes y el total gastado en lo que va del mes.

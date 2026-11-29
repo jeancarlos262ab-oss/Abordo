@@ -194,4 +194,10 @@ export const MIGRATIONS = [
   UPDATE charges SET trip_finished_at = COALESCE(paid_at, now()) WHERE status = 'paid';
   CREATE INDEX idx_charges_active_trip ON charges (passenger_id, paid_at DESC) WHERE status = 'paid' AND trip_finished_at IS NULL;
   `,
+  /* 10 · el chofer termina su turno: los viajes de ese turno se cierran solos y el pasajero ve por qué */
+  `
+  -- NULL = lo finalizó el pasajero (o es un viaje viejo); 'driver_shift_ended' = el chofer cerró su turno.
+  ALTER TABLE charges ADD COLUMN trip_end_reason TEXT;
+  CREATE INDEX idx_charges_shift_active_trip ON charges (shift_id) WHERE status = 'paid' AND trip_finished_at IS NULL;
+  `,
 ];

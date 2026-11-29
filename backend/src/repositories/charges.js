@@ -6,7 +6,7 @@ const toCharge = (r) =>
   r && {
     id: r.id, ownerId: r.owner_id, unitId: r.unit_id, shiftId: r.shift_id, driverId: r.driver_id, passengerId: r.passenger_id,
     amountCents: r.amount_cents, status: r.status, peyRef: r.pey_ref, qrPayload: r.qr_payload, payLink: r.pay_link,
-    createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), paidAt: iso(r.paid_at), paidSeq: r.paid_seq, tripFinishedAt: iso(r.trip_finished_at),
+    createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), paidAt: iso(r.paid_at), paidSeq: r.paid_seq, tripFinishedAt: iso(r.trip_finished_at), tripEndReason: r.trip_end_reason ?? null,
   };
 /** 'active' = pagado y sin finalizar; 'finished' = el pasajero lo cerró; null = no hubo viaje (no se pagó). */
 const tripStatus = (r) => (r.status !== "paid" ? null : r.trip_finished_at || new Date(r.paid_at).getTime() < Date.now() - 12 * 3600_000 ? "finished" : "active");
@@ -53,6 +53,14 @@ export function chargesRepo(db) {
       await db.query("UPDATE charges SET trip_finished_at = now() WHERE id = $1 AND status = 'paid' AND trip_finished_at IS NULL", [id]);
       return get(id);
     },
+    /** El chofer cerró su turno: todos los viajes pagados de ese turno que seguían en curso se dan por terminados. */
+    async endTripsForShift(shiftId) {
+      const r = await db.query(
+        "UPDATE charges SET trip_finished_at = now(), trip_end_reason = 'driver_shift_ended' WHERE shift_id = $1 AND status = 'paid' AND trip_finished_at IS NULL",
+        [shiftId],
+      );
+      return r.rowCount ?? 0;
+    },
     /** Viaje en curso del pasajero: su último cobro pagado sin finalizar (pasadas [maxHours] h se da por terminado). */
     activeTripForPassenger: (passengerId, maxHours = 12) =>
       one(
@@ -84,13 +92,13 @@ export function chargesRepo(db) {
     async forPassenger(passengerId, limit) {
       const { rows } = await db.query(
         `SELECT c.id, c.amount_cents, c.created_at, u.label AS unit_label, u.route,
-                c.paid_at, c.trip_finished_at,
+                c.paid_at, c.trip_finished_at, c.trip_end_reason,
                 CASE WHEN c.status = 'pending' AND c.expires_at < now() THEN 'expired' ELSE c.status END AS status
            FROM charges c JOIN units u ON u.id = c.unit_id
           WHERE c.passenger_id = $1 ORDER BY c.created_at DESC, c.id LIMIT $2`,
         [passengerId, limit],
       );
-      return rows.map((r) => ({ id: r.id, status: r.status, amountCents: r.amount_cents, unitLabel: r.unit_label, route: r.route, createdAt: iso(r.created_at), tripStatus: tripStatus(r) }));
+      return rows.map((r) => ({ id: r.id, status: r.status, amountCents: r.amount_cents, unitLabel: r.unit_label, route: r.route, createdAt: iso(r.created_at), tripStatus: tripStatus(r), tripEndReason: r.trip_end_reason ?? null }));
     },
     /** Total pagado por el pasajero en un rango UTC (el mes en curso). */
     async passengerPaidTotal(passengerId, from, to) {

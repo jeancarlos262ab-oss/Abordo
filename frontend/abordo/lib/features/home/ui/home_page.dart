@@ -15,7 +15,9 @@ import '../../../core/widgets/fade_slide_in.dart';
 import '../../../core/widgets/logo.dart';
 import '../../../core/widgets/route_map.dart';
 import '../../auth/state/session_controller.dart';
+import '../../passenger/state/passenger_providers.dart';
 import '../../passenger/ui/passenger_shell.dart';
+import '../../passenger/ui/trip_page.dart';
 import '../../passenger/ui/unit_entry_page.dart';
 import '../../../core/theme/app_icons.dart';
 
@@ -47,8 +49,11 @@ class _HomePageState extends ConsumerState<HomePage> {
     super.dispose();
   }
 
-  void _open(BuildContext context, Widget page) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  /// Abre [page] y, al volver, revisa si hay un viaje en curso (pagó o finalizó mientras estaba dentro).
+  Future<void> _open(BuildContext context, Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    if (mounted) ref.invalidate(activeTripProvider);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +62,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     final bottom = MediaQuery.paddingOf(context).bottom;
     final coverH = 170.0 + top;
     final name = ref.watch(sessionProvider).valueOrNull?.user.firstName ?? '';
+    // Viaje pagado y sin finalizar: en lugar de volver a pagar, el botón lleva al estado del viaje.
+    final tripAsync = ref.watch(activeTripProvider);
+    final trip = tripAsync.valueOrNull;
+    final checkingTrip = tripAsync.isLoading && !tripAsync.hasValue; // aún no se sabe si hay viaje: no dejar pagar dos veces
     final road = CoverScene.at(DateTime.now(), weather: ref.watch(weatherProvider)).roadSeen;
 
     // Contenido centrado con el ancho máximo de la app y sus márgenes laterales.
@@ -123,7 +132,25 @@ class _HomePageState extends ConsumerState<HomePage> {
                     // El botón circular va arriba, pegado al contenedor de los pasos; el espacio que
                     // sobra queda debajo, antes de "Ver rutas" y "Mi cuenta".
                     const SizedBox(height: 16),
-                    FadeSlideIn(child: Center(child: _PayButton(onOpen: () => _open(context, const UnitEntryPage())))),
+                    FadeSlideIn(
+                      child: Center(
+                        child: trip != null
+                            ? _PayButton(
+                                key: const ValueKey('trip'),
+                                label: 'Ver estado\ndel viaje',
+                                semantics: 'Ver estado del viaje',
+                                icon: AppIcons.bus,
+                                onOpen: () => _open(context, TripStatusPage(chargeId: trip.id)),
+                              )
+                            : _PayButton(
+                                key: const ValueKey('pay'),
+                                label: 'Pagar mi\npasaje',
+                                semantics: 'Pagar mi pasaje',
+                                icon: AppIcons.scan,
+                                onOpen: checkingTrip ? null : () => _open(context, const UnitEntryPage()),
+                              ),
+                      ),
+                    ),
                     const Spacer(),
                     const SizedBox(height: 16),
                     // Las rutas se ven en el mapa completo, que se abre desde este botón.
@@ -209,11 +236,15 @@ class _PayCard extends StatelessWidget {
   }
 }
 
-/// Botón circular grande de "Pagar mi pasaje", fuera del contenedor de los pasos.
+/// Botón circular grande de "Pagar mi pasaje" (o "Ver estado del viaje" con un viaje en curso),
+/// fuera del contenedor de los pasos.
 /// Cada 5 segundos le pasa un destello tipo espejo para invitar a tocarlo.
 class _PayButton extends StatefulWidget {
-  const _PayButton({required this.onOpen});
-  final VoidCallback onOpen;
+  const _PayButton({super.key, required this.onOpen, required this.label, required this.semantics, required this.icon});
+  final VoidCallback? onOpen;
+  final String label;
+  final String semantics;
+  final IconData icon;
 
   @override
   State<_PayButton> createState() => _PayButtonState();
@@ -239,11 +270,12 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final still = reduceMotion(context);
+    final semantics = widget.semantics;
     // Grande: casi dos tercios del ancho de la pantalla (entre 210 y 270 px).
     final size = (MediaQuery.sizeOf(context).width * .64).clamp(210.0, 270.0).toDouble();
     return Semantics(
       button: true,
-      label: 'Pagar mi pasaje',
+      label: semantics,
       excludeSemantics: true,
       child: SizedBox(
         width: size,
@@ -252,10 +284,12 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
           children: [
             Positioned.fill(
               child: FilledButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  widget.onOpen();
-                },
+                onPressed: widget.onOpen == null
+                    ? null
+                    : () {
+                        HapticFeedback.lightImpact();
+                        widget.onOpen!();
+                      },
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.rose,
                   foregroundColor: AppColors.ink,
@@ -266,9 +300,9 @@ class _PayButtonState extends State<_PayButton> with SingleTickerProviderStateMi
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(AppIcons.scan, size: size * .3),
+                    Icon(widget.icon, size: size * .3),
                     SizedBox(height: size * .04),
-                    Text('Pagar mi\npasaje', textAlign: TextAlign.center, style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
+                    Text(widget.label, textAlign: TextAlign.center, style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
                   ],
                 ),
               ),

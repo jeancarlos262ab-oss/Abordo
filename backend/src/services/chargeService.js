@@ -16,6 +16,7 @@ export const chargeView = (c, unit, route) => ({
   expiresAt: c.expiresAt,
   paidAt: c.paidAt,
   tripFinishedAt: c.tripFinishedAt, // NULL + status 'paid' = viaje en curso
+  tripEndReason: c.tripEndReason ?? null, // 'driver_shift_ended' = el chofer terminó su turno; NULL = lo finalizó el pasajero
 });
 
 export function chargeService({ charges, units, routes, shifts, ownerService, passengerService, pey, config }) {

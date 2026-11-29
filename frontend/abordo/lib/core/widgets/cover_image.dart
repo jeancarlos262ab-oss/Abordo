@@ -132,6 +132,22 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
     }
   }
 
+  /// Alto entre ancho del PNG del bus: con él la lluvia y la nieve saben dónde está su techo.
+  double _busAspect = .4;
+
+  Future<void> _loadBusAspect() async {
+    try {
+      final data = await rootBundle.load(busCityAsset);
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      final img = (await codec.getNextFrame()).image;
+      final aspect = img.height / img.width;
+      img.dispose();
+      if (mounted && aspect > 0) setState(() => _busAspect = aspect);
+    } catch (_) {
+      // Sin el PNG se conserva la proporción por omisión.
+    }
+  }
+
   DateTime get _now => widget.at ?? DateTime.now();
 
   /// Clima fijado a mano (pruebas) o, si no, el real cerca de la persona. Con `at` fijo no se consulta.
@@ -146,6 +162,7 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
     _startClock();
     _loadClouds();
     _loadPlants();
+    _loadBusAspect();
   }
 
   @override
@@ -264,6 +281,7 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
                 compact: widget.compact,
                 busScale: widget.busScale,
                 showBus: widget.showBus,
+                busAspect: _busAspect,
                 repaint: repaint,
               ),
               child: SizedBox.expand(

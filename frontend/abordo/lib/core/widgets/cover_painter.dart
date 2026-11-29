@@ -26,6 +26,7 @@ class CoverPainter extends CustomPainter {
     required this.showBus,
     this.clouds = const [],
     this.plants = const [],
+    this.busAspect = .4,
     super.repaint,
   });
 
@@ -37,6 +38,9 @@ class CoverPainter extends CustomPainter {
   final bool compact;
   final double busScale;
   final bool showBus;
+
+  /// Alto del bus entre su ancho (se mide del PNG; .4 mientras carga). Con él se sabe dónde está su techo.
+  final double busAspect;
 
   /// Nubes SVG ya cargadas (cloud_1..3). Si está vacía se usa la nube dibujada en código.
   final List<PictureInfo> clouds;
@@ -60,7 +64,7 @@ class CoverPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CoverPainter old) => old.layer != layer || old.compact != compact || old.busScale != busScale || old.showBus != showBus || old.clouds != clouds || old.plants != plants;
+  bool shouldRepaint(CoverPainter old) => old.layer != layer || old.compact != compact || old.busScale != busScale || old.showBus != showBus || old.busAspect != busAspect || old.clouds != clouds || old.plants != plants;
 
   // ───────────────────────────── capa trasera ─────────────────────────────
 
@@ -385,10 +389,34 @@ class CoverPainter extends CustomPainter {
     });
   }
 
+  // ───────────────────────────── el bus (las salpicaduras no lo tocan) ─────────────────────────────
+
+  /// Dónde queda el bus en la portada (misma cuenta que `CoverImage`). Null si no se dibuja.
+  Rect? _busRect(Size size) {
+    if (!showBus) return null;
+    final busW = (size.width * (compact ? .5 : .56) * busScale).clamp(60.0, 300.0).toDouble();
+    final right = size.width - size.width * .04;
+    final bottom = size.height - size.height * (compact ? .06 : .07);
+    return Rect.fromLTRB(right - busW, bottom - busW * busAspect, right, bottom);
+  }
+
+  /// Techo del bus, donde caen parte de la lluvia, la nieve y lo demás que baja del cielo: franja de X
+  /// que cubre y Y de la lámina de arriba (un poco por dentro del PNG, que deja aire). Null sin bus.
+  (double, double, double)? _busRoof(Size size) {
+    final r = _busRect(size);
+    if (r == null) return null;
+    return (r.left + r.width * .04, r.right - r.width * .03, r.top + r.height * .05);
+  }
+
+  /// ¿Esta partícula [i] cae sobre el techo del bus y ya lo tocó? Más o menos la mitad se posa en el
+  /// techo (y deja de verse); la otra mitad pasa por delante del bus hasta la calle.
+  bool _landedOnBus((double, double, double)? roof, int i, double x, double y) =>
+      roof != null && _h(i, 14) < .55 && x >= roof.$1 && x <= roof.$2 && y >= roof.$3;
+
   // ───────────────────────────── lluvia ─────────────────────────────
 
   /// Gotas inclinadas que caen delante del camión hasta la calle, donde cada una se estrella y
-  /// deja su salpicadura justo en el punto de caída; un velo azul-gris y, con tormenta, relámpagos.
+  /// deja su salpicadura justo en el punto de caída (nunca sobre el bus); un velo azul-gris y, con tormenta, relámpagos.
   /// Los periodos dividen exactamente [loopSeconds], así el ciclo no da saltos.
   void _rain(Canvas canvas, Size size, CoverScene sc, double s) {
     final r = sc.rain;
@@ -405,63 +433,93 @@ class CoverPainter extends CustomPainter {
 
     const periods = [.625, .75, .9375, 1.25];
     const fall = .72; // parte del ciclo que la gota va cayendo; el resto es la salpicadura
-    final n = (40 + 130 * r).round();
+    // En Navidad no llueve: la lluvia se cambia por una nevada más intensa (ver `_snow`).
+    final snowy = (sc.festivals[Festival.navidad] ?? 0).clamp(0.0, 1.0).toDouble();
+    final n = ((40 + 130 * r) * (1 - snowy)).round();
     final len = 16 * k;
     const slant = .22;
-    final drops = Path();
-    final rings = Path(); // anillos recién formados
-    final ringsFading = Path(); // anillos ya abiertos, más tenues
-    final bits = Path();
-    final tone = const Color(0xFFDCE6F2);
+    const tone = Color(0xFFDCE6F2);
+    // La lluvia cae por delante del bus (se ve completa), pero las salpicaduras son del suelo: se
+    // recortan donde está el bus (salvo las del techo) para que no aparezcan sobre su cuerpo.
+    final busRect = _busRect(size);
+    final roof = _busRoof(size);
+    final paths = _RainPaths(); // gotas y salpicaduras de la calle
+    final onTop = _RainPaths(); // salpicaduras del techo del bus (esas sí van sobre él)
+    final belowBus = busRect == null ? bandTop : math.max(bandTop, busRect.bottom + 4 * k); // la calle de abajo del bus
     for (var i = 0; i < n; i++) {
       final q = (s / periods[i % 4] + _h(i, 11)) % 1.0;
       final landX = _h(i, 12) * w;
-      final landY = bandTop + _h(i, 13) * bandH;
+      // Frente al bus la gota sigue hasta la calle que queda debajo de él.
+      final overBus = busRect != null && landX >= busRect.left - 10 * k && landX <= busRect.right + 10 * k;
+      // Sobre el bus: unas gotas se quedan en el techo y otras siguen hasta la calle de abajo.
+      final onRoof = roof != null && landX >= roof.$1 && landX <= roof.$2 && _h(i, 14) < .55;
+      final landY = onRoof ? roof!.$3 : (overBus ? belowBus + _h(i, 13) * math.max(h - 3 * k - belowBus, 1.0) : bandTop + _h(i, 13) * bandH);
+      final into = onRoof ? onTop : paths;
       if (q < fall) {
-        // La cabeza de la gota baja del borde de arriba hasta tocar la calle en (landX, landY).
+        // La cabeza de la gota baja del borde de arriba hasta tocar el suelo en (landX, landY).
         final headY = -len + (q / fall) * (landY + len);
         final headX = landX + (landY - headY) * slant;
-        drops.moveTo(headX + len * slant, headY - len);
-        drops.lineTo(headX, headY);
+        paths.drops.moveTo(headX + len * slant, headY - len);
+        paths.drops.lineTo(headX, headY);
       } else {
         // Salpicadura: un anillo aplanado (perspectiva del suelo) que se abre y unas gotitas que saltan.
         final t = (q - fall) / (1 - fall);
         final rx = (1.5 + 6.5 * t) * k;
-        final ry = rx * .38;
-        (t < .5 ? rings : ringsFading).addOval(Rect.fromCenter(center: Offset(landX, landY), width: rx * 2, height: ry * 2));
+        final ry = rx * (onRoof ? .22 : .38); // en el techo, más aplanado
+        (t < .5 ? into.rings : into.ringsFading).addOval(Rect.fromCenter(center: Offset(landX, landY), width: rx * 2, height: ry * 2));
         if (t < .7) {
           final up = math.sin(math.pi * t / .7) * 6 * k;
           for (final side in const [-1.0, 1.0]) {
             final dx = side * (1.5 + 5 * t) * k;
-            bits.addOval(Rect.fromCircle(center: Offset(landX + dx, landY - up - 1), radius: .8 * k));
+            into.bits.addOval(Rect.fromCircle(center: Offset(landX + dx, landY - up - 1), radius: .8 * k));
           }
-          bits.addOval(Rect.fromCircle(center: Offset(landX, landY - up * 1.2 - 1), radius: .7 * k));
+          into.bits.addOval(Rect.fromCircle(center: Offset(landX, landY - up * 1.2 - 1), radius: .7 * k));
         }
       }
     }
+
     canvas.drawPath(
-      drops,
+      paths.drops,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeWidth = 1.1 * k
         ..color = tone.withOpacity(.30 + .30 * r),
     );
+    canvas.save();
+    if (busRect != null) canvas.clipPath(Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRect(busRect)));
     canvas.drawPath(
-      rings,
+      paths.rings,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = .9 * k
         ..color = tone.withOpacity(.32 + .25 * r),
     );
     canvas.drawPath(
-      ringsFading,
+      paths.ringsFading,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = .7 * k
         ..color = tone.withOpacity((.32 + .25 * r) * .45),
     );
-    canvas.drawPath(bits, Paint()..color = tone.withOpacity(.45 + .25 * r));
+    canvas.drawPath(paths.bits, Paint()..color = tone.withOpacity(.45 + .25 * r));
+    canvas.restore();
+    // Salpicaduras del techo: sin recorte, justo donde la gota toca la lámina.
+    canvas.drawPath(
+      onTop.rings,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .9 * k
+        ..color = tone.withOpacity(.32 + .25 * r),
+    );
+    canvas.drawPath(
+      onTop.ringsFading,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .7 * k
+        ..color = tone.withOpacity((.32 + .25 * r) * .45),
+    );
+    canvas.drawPath(onTop.bits, Paint()..color = tone.withOpacity(.45 + .25 * r));
 
     if (sc.storm) {
       // Destello breve cada 6 s (6 divide 600).
@@ -511,6 +569,7 @@ class CoverPainter extends CustomPainter {
         switch (f) {
           case Festival.navidad:
             _roofLights(canvas, sc, roofs, s, const [Color(0xFFFF5A5F), Color(0xFFFFD166), Color(0xFF4CC38A), Color(0xFF7BDFF2), Colors.white]);
+            _snowGround(canvas, size, sc);
           case Festival.reyes:
             _roofLights(canvas, sc, roofs, s, const [Color(0xFFFFD166), Color(0xFFFFF1B8)]);
           case Festival.cincoMayo:
@@ -531,7 +590,8 @@ class CoverPainter extends CustomPainter {
   void _festivalFront(Canvas canvas, Size size, CoverScene sc, double s, Festival f) {
     switch (f) {
       case Festival.navidad:
-        _snow(canvas, size, s);
+        _snowRoof(canvas, size, sc);
+        _snow(canvas, size, s, heavy: sc.rain);
       case Festival.anioNuevo:
         _confetti(canvas, size, s, const [Color(0xFFFFD166), Color(0xFFF7B5CD), Colors.white, Color(0xFF7BDFF2)]);
       case Festival.reyes:
@@ -882,25 +942,106 @@ class CoverPainter extends CustomPainter {
 
   // ───────────────────────────── partículas ─────────────────────────────
 
-  void _snow(Canvas canvas, Size size, double s) {
+  /// Nieve: cae hasta el mismo nivel donde cae la lluvia. Parte se posa en el techo del bus (donde
+  /// forma su capita de nieve), parte pasa por delante hasta la calle de abajo y el resto llega a la
+  /// calle; al tocar el suelo se funde con la nieve acumulada (ver [_snowGround] y [_snowRoof]).
+  ///
+  /// [heavy] (0 … 1) es la lluvia que habría: en Navidad no llueve, se vuelve nevada más intensa
+  /// (hasta 3 veces más copos, y más grandes).
+  void _snow(Canvas canvas, Size size, double s, {double heavy = 0}) {
     const periods = [10.0, 12.0, 15.0, 20.0];
-    for (var i = 0; i < 46; i++) {
-      final r = 1.2 + _h(i, 2) * 2.2;
+    final h = size.height;
+    final k = (h / 300).clamp(.5, 1.4).toDouble();
+    final roadTop = h * .86;
+    final bandTop = roadTop + (h - roadTop) * .16;
+    final bandH = math.max(h - bandTop - 3 * k, 1.0);
+    final busRect = _busRect(size);
+    final roof = _busRoof(size);
+    final belowBus = busRect == null ? bandTop : math.max(bandTop, busRect.bottom + 4 * k);
+    const settle = .9; // parte del ciclo que cae; el resto es el copo ya posado, que se funde
+    final count = (46 * (1 + 2 * heavy.clamp(0.0, 1.0))).round();
+    for (var i = 0; i < count; i++) {
+      final r = (1.2 + _h(i, 2) * 2.2) * (1 + .25 * heavy);
       final period = periods[r > 2.4 ? 0 : (r > 1.9 ? 1 : (r > 1.5 ? 2 : 3))];
       final q = (s / period + _h(i, 3)) % 1.0;
-      final x = _h(i, 1) * size.width + math.sin(2 * math.pi * (q * 3 + _h(i, 4))) * 8;
-      final y = -6 + q * (size.height + 12);
-      canvas.drawCircle(Offset(x, y), r, Paint()..color = Colors.white.withOpacity(.55 + .4 * _h(i, 5)));
+      final x0 = _h(i, 1) * size.width;
+      final overBus = busRect != null && x0 >= busRect.left - 10 * k && x0 <= busRect.right + 10 * k;
+      final onRoof = roof != null && x0 >= roof.$1 && x0 <= roof.$2 && _h(i, 14) < .55;
+      final landY = onRoof ? roof!.$3 : (overBus ? belowBus + _h(i, 13) * math.max(h - 3 * k - belowBus, 1.0) : bandTop + _h(i, 13) * bandH);
+      final fallQ = (q / settle).clamp(0.0, 1.0).toDouble();
+      final x = x0 + math.sin(2 * math.pi * (fallQ * 3 + _h(i, 4))) * 8 * (1 - fallQ * .6); // el vaivén se calma al llegar
+      final y = -6 + fallQ * (landY + 6);
+      final fade = q < settle ? 1.0 : 1 - (q - settle) / (1 - settle);
+      final base = .55 + .4 * _h(i, 5);
+      canvas.drawCircle(Offset(x, y), r * (q < settle ? 1.0 : 1 + .5 * (1 - fade)), Paint()..color = Colors.white.withOpacity(base * fade));
     }
+  }
+
+  /// Nieve acumulada en el suelo: banqueta blanca, bordo en la orilla de la calle y montoncitos
+  /// sobre el asfalto. Va detrás del bus (en la capa trasera).
+  void _snowGround(Canvas canvas, Size size, CoverScene sc) {
+    final w = size.width;
+    final h = size.height;
+    final k = (h / 300).clamp(.4, 1.4).toDouble();
+    final roadTop = h * .86;
+    final surface = roadTop + (h - roadTop) * .12; // donde empieza el asfalto
+    // De noche la nieve no es blanca pura: toma el color del cielo.
+    final snow = Color.lerp(Colors.white, sc.skyBottom, .1 + .4 * sc.night)!;
+
+    canvas.drawRect(Rect.fromLTRB(0, roadTop - 2 * k, w, surface + 1), Paint()..color = snow.withOpacity(.92));
+
+    final edge = Path()..moveTo(0, surface + 3 * k);
+    var i = 0;
+    for (var x = 0.0; x < w; x += 9 * k, i++) {
+      edge.quadraticBezierTo(x + 4.5 * k, surface - (1.0 + _h(i, 31) * 2.2) * k, x + 9 * k, surface + 1.5 * k);
+    }
+    edge
+      ..lineTo(w, surface + 3.5 * k)
+      ..close();
+    canvas.drawPath(edge, Paint()..color = snow.withOpacity(.95));
+
+    final drift = Paint()..color = snow.withOpacity(.6);
+    for (var j = 0; j < 30; j++) {
+      final cx = _h(j, 32) * w;
+      final cy = surface + (h - surface) * (.3 + .62 * _h(j, 33));
+      final rx = (5 + 9 * _h(j, 34)) * k;
+      canvas.drawOval(Rect.fromCenter(center: Offset(cx, cy), width: rx * 2, height: rx * .6), drift);
+    }
+  }
+
+  /// Capa de nieve sobre el techo del bus. Va delante (sobre el PNG del bus).
+  void _snowRoof(Canvas canvas, Size size, CoverScene sc) {
+    final roof = _busRoof(size);
+    if (roof == null) return;
+    final k = (size.height / 300).clamp(.5, 1.4).toDouble();
+    final snow = Color.lerp(Colors.white, sc.skyBottom, .1 + .4 * sc.night)!;
+    final x1 = roof.$1;
+    final x2 = roof.$2;
+    final y = roof.$3;
+    // Base: franja con extremos redondeados; encima, bultitos para que no quede plana.
+    final cap = Path()..addRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x1, y - 2.2 * k, x2, y + 1.6 * k), Radius.circular(2 * k)));
+    final n = math.max(((x2 - x1) / (14 * k)).floor(), 3);
+    for (var j = 0; j < n; j++) {
+      final cx = x1 + (x2 - x1) * (j + .5) / n;
+      final rx = (x2 - x1) / n * (.55 + .25 * _h(j, 35));
+      cap.addOval(Rect.fromCenter(center: Offset(cx, y - 2.2 * k), width: rx * 2, height: (2.2 + 2.2 * _h(j, 36)) * k * 1.6));
+    }
+    canvas.drawPath(cap, Paint()..color = snow.withOpacity(.97));
+    // Sombra azulada bajo la nieve para despegarla de la lámina.
+    canvas.drawLine(Offset(x1 + 2 * k, y + 1.9 * k), Offset(x2 - 2 * k, y + 1.9 * k), Paint()
+      ..color = const Color(0xFF9BB3D1).withOpacity(.45)
+      ..strokeWidth = 1 * k);
   }
 
   void _confetti(Canvas canvas, Size size, double s, List<Color> colors) {
     const periods = [12.0, 15.0, 20.0, 24.0];
+    final roof = _busRoof(size);
     for (var i = 0; i < 40; i++) {
       final period = periods[i % 4];
       final q = (s / period + _h(i, 3)) % 1.0;
       final x = _h(i, 1) * size.width + math.sin(2 * math.pi * (q * 2 + _h(i, 4))) * 12;
       final y = -8 + q * (size.height + 16);
+      if (_landedOnBus(roof, i, x, y)) continue; // se posó en el techo del bus
       canvas.save();
       canvas.translate(x, y);
       canvas.rotate(2 * math.pi * (q * 2 + _h(i, 5)));
@@ -911,12 +1052,14 @@ class CoverPainter extends CustomPainter {
 
   void _petals(Canvas canvas, Size size, double s, List<Color> colors) {
     const periods = [15.0, 20.0, 24.0, 30.0];
+    final roof = _busRoof(size);
     for (var i = 0; i < 30; i++) {
       final period = periods[i % 4];
       final q = (s / period + _h(i, 3)) % 1.0;
       final r = 3 + _h(i, 2) * 3;
       final x = _h(i, 1) * size.width + math.sin(2 * math.pi * (q * 2 + _h(i, 4))) * 14;
       final y = -8 + q * (size.height + 16);
+      if (_landedOnBus(roof, i, x, y)) continue; // se posó en el techo del bus
       canvas.save();
       canvas.translate(x, y);
       canvas.rotate(2 * math.pi * (q + _h(i, 5)));
@@ -1049,4 +1192,12 @@ class _Rng {
     _s = (_s * 1103515245 + 12345) & 0x7fffffff;
     return (_s % 10000) / 10000;
   }
+}
+
+/// Trazos de la lluvia por tipo, para dibujarlos de una sola vez cada uno.
+class _RainPaths {
+  final drops = Path();
+  final rings = Path(); // anillos recién formados
+  final ringsFading = Path(); // anillos ya abiertos, más tenues
+  final bits = Path();
 }

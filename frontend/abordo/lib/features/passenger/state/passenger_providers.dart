@@ -49,10 +49,18 @@ final liveBusProvider = StreamProvider.autoDispose.family<LiveBus?, String>((ref
 });
 
 /// Viaje en curso del pasajero con sesión (null = ninguno). Mientras exista, no se le pide pagar otra vez.
-final activeTripProvider = FutureProvider<Charge?>((ref) {
+/// Se vuelve a consultar cada pocos segundos mientras haya un viaje: si el chofer termina su turno, el viaje
+/// se cierra en el servidor y aquí pasa a null, así que la pantalla vuelve sola a "Pagar mi pasaje".
+/// Sin viaje no se consulta más (se vuelve a leer con `ref.invalidate`, p. ej. tras pagar).
+final activeTripProvider = StreamProvider<Charge?>((ref) {
   ref.watch(userIdProvider);
-  return ref.watch(passengerRepositoryProvider).activeTrip();
+  final repo = ref.watch(passengerRepositoryProvider);
+  return poll<Charge?>(AppConfig.passengerLivePoll, repo.activeTrip, until: (t) => t == null);
 });
 
-/// Un viaje (cobro) por id, para la pantalla de estado. Se consulta cada vez que se abre.
-final tripProvider = FutureProvider.autoDispose.family<Charge, String>((ref, id) => ref.watch(passengerRepositoryProvider).charge(id));
+/// Un viaje (cobro) por id, para la pantalla de estado. Mientras siga en curso se consulta cada pocos segundos,
+/// para enterarse de que el chofer terminó su turno sin que el pasajero tenga que salir y volver a entrar.
+final tripProvider = StreamProvider.autoDispose.family<Charge, String>((ref, id) {
+  final repo = ref.watch(passengerRepositoryProvider);
+  return poll<Charge>(AppConfig.passengerLivePoll, () => repo.charge(id), until: (c) => c.isFinal && !c.tripActive);
+});

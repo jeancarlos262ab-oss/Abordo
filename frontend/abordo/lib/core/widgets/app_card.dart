@@ -3,8 +3,13 @@ import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 
-/// Contenedor base de la app: sin relleno, solo borde (como las listas del dueño).
-/// Si recibe `onTap` se vuelve un botón accesible con ripple.
+/// Contenedor base de la app: franja de fondo blanco, sin contorno ni esquinas redondeadas, que se
+/// pega a los lados de la ventana (se sale del margen de la pantalla). Si recibe `onTap` se vuelve
+/// un botón accesible con ripple.
+///
+/// [color] y [radius] se conservan por compatibilidad con quien ya los pasa, pero se ignoran: todos
+/// los contenedores se ven igual. Con [bleed] = false no se sale del margen (para uso dentro de otro
+/// contenedor).
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -12,9 +17,10 @@ class AppCard extends StatelessWidget {
     this.onTap,
     this.padding = const EdgeInsets.all(18),
     this.color,
-    this.radius = Dimens.rLg,
+    this.radius = 0,
     this.shadow = true,
     this.semanticLabel,
+    this.bleed = true,
   });
 
   final Widget child;
@@ -24,27 +30,30 @@ class AppCard extends StatelessWidget {
   final double radius;
   final bool shadow;
   final String? semanticLabel;
+  final bool bleed;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final r = BorderRadius.circular(radius);
     final card = DecoratedBox(
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: r,
-        border: Border.all(color: p.outline, width: 1),
-      ),
+      decoration: BoxDecoration(color: p.card),
       child: Material(
         type: MaterialType.transparency,
-        borderRadius: r,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
+        child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
       ),
     );
-    return onTap == null && semanticLabel == null
+    Widget result = onTap == null && semanticLabel == null
         ? card
         : Semantics(button: onTap != null, label: semanticLabel, container: true, child: card);
+    if (!bleed) return result;
+    // Pegado a los lados de la ventana: ancho = el de la pantalla, centrado sobre el espacio que le toca.
+    final screen = MediaQuery.sizeOf(context).width;
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (!c.hasBoundedWidth || c.maxWidth <= 0 || c.maxWidth >= screen) return result;
+        return FractionallySizedBox(widthFactor: screen / c.maxWidth, child: result);
+      },
+    );
   }
 }
 

@@ -24,7 +24,8 @@ String _folio(Charge c) => (c.id.length > 8 ? c.id.substring(0, 8) : c.id).toUpp
 
 /// Estado del viaje ya pagado: mapa en vivo de la unidad mientras el viaje siga en curso.
 /// No se vuelve a cobrar nada. El viaje sigue "en curso" hasta que el pasajero lo marca como
-/// finalizado; después queda en su historial (cuenta) solo como resumen.
+/// finalizado o hasta que el chofer termina su turno (entonces se cierra solo y aquí se avisa);
+/// después queda en su historial (cuenta) solo como resumen.
 class TripStatusPage extends ConsumerStatefulWidget {
   const TripStatusPage({super.key, required this.chargeId});
   final String chargeId;
@@ -63,6 +64,18 @@ class _TripStatusPageState extends ConsumerState<TripStatusPage> {
 
   @override
   Widget build(BuildContext context) {
+    // El estado se consulta cada pocos segundos mientras el viaje sigue en curso. Si pasa a finalizado sin que
+    // el pasajero lo haya marcado (el chofer terminó su turno), la pantalla de inicio vuelve a la normalidad:
+    // desaparece "Ver estado del viaje" y regresa "Pagar mi pasaje".
+    ref.listen<AsyncValue<Charge>>(tripProvider(widget.chargeId), (prev, next) {
+      final wasActive = prev?.valueOrNull?.tripActive ?? false;
+      final now = next.valueOrNull;
+      if (wasActive && now != null && !now.tripActive) {
+        ref.invalidate(activeTripProvider);
+        ref.invalidate(paymentsProvider);
+        if (now.endedByDriver) HapticFeedback.mediumImpact();
+      }
+    });
     final trip = ref.watch(tripProvider(widget.chargeId));
     final c = trip.valueOrNull;
     final text = Theme.of(context).textTheme;
@@ -108,7 +121,9 @@ class _Body extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final p = context.palette;
     final active = charge.tripActive;
+    final byDriver = charge.endedByDriver;
     final paidAt = charge.paidAt;
+    final finishedAt = charge.tripFinishedAt == null ? '' : ' el ${AppDates.dayTime(charge.tripFinishedAt!)}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -127,7 +142,9 @@ class _Body extends StatelessWidget {
                   child: Text(
                     active
                         ? 'Tu pasaje está pagado. Cuando llegues, marca el viaje como finalizado.'
-                        : 'Terminaste este viaje${charge.tripFinishedAt == null ? '' : ' el ${AppDates.dayTime(charge.tripFinishedAt!)}'}.',
+                        : byDriver
+                            ? 'El chofer ha terminado su turno$finishedAt. Tu viaje se dio por finalizado; para tu siguiente viaje tendrás que pagar de nuevo.'
+                            : 'Terminaste este viaje$finishedAt.',
                     style: text.titleMedium,
                   ),
                 ),
@@ -160,7 +177,7 @@ class _Body extends StatelessWidget {
             TicketInfo('FOLIO', _folio(charge), icon: AppIcons.receipt),
             TicketInfo('PAGADO', paidAt == null ? '—' : AppDates.dayTime(paidAt), icon: AppIcons.calendar),
             const TicketInfo('MÉTODO', 'CoDi · app de tu banco', icon: AppIcons.bank),
-            TicketInfo('ESTADO', active ? 'En viaje' : 'Finalizado', icon: active ? AppIcons.bus : AppIcons.checkCircle),
+            TicketInfo('ESTADO', active ? 'En viaje' : (byDriver ? 'Turno terminado' : 'Finalizado'), icon: active ? AppIcons.bus : AppIcons.checkCircle),
           ]),
           bottom: Row(
             children: [

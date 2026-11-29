@@ -319,6 +319,30 @@ describe("pasajero con cuenta", () => {
     assert.equal((await call("GET", "/api/passenger/payments", { token: pax })).body.payments.find((p) => p.id === c.body.id).tripStatus, "finished");
   });
 
+  it("si el chofer termina su turno, el viaje del pasajero se cierra y queda libre para pagar otra vez", async () => {
+    await db.query("UPDATE charges SET trip_finished_at = now() WHERE status = 'paid'"); // viajes de pruebas anteriores
+    await call("POST", "/api/owner/drivers", { token: owner, body: { name: "Chofer Turno", login: "choferturno", pin: "1234" } });
+    const drv = (await call("POST", "/api/auth/login", { body: { login: "choferturno", secret: "1234", role: "driver" } })).body.token;
+    assert.equal((await call("POST", "/api/driver/shift", { token: drv, body: { unitId: unit.id } })).status, 201);
+
+    const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
+    await call("GET", `/api/public/charges/${c.body.id}`); // el mock paga al instante
+    const before = await call("GET", `/api/public/charges/${c.body.id}`);
+    assert.equal(before.body.tripFinishedAt, null);
+    assert.equal(before.body.tripEndReason, null);
+    assert.equal((await call("GET", "/api/passenger/trip", { token: pax })).body.trip.id, c.body.id);
+
+    assert.equal((await call("DELETE", "/api/driver/shift", { token: drv })).status, 200);
+
+    const after = await call("GET", `/api/public/charges/${c.body.id}`);
+    assert.ok(after.body.tripFinishedAt);
+    assert.equal(after.body.tripEndReason, "driver_shift_ended");
+    assert.equal((await call("GET", "/api/passenger/trip", { token: pax })).body.trip, null); // vuelve "Pagar mi pasaje"
+    const item = (await call("GET", "/api/passenger/payments", { token: pax })).body.payments.find((p) => p.id === c.body.id);
+    assert.equal(item.tripStatus, "finished");
+    assert.equal(item.tripEndReason, "driver_shift_ended");
+  });
+
   it("no se puede finalizar un viaje que no se pagó", async () => {
     const c = await call("POST", `/api/public/units/${unit.code}/charges`, { token: pax, body: {} });
     await db.query("UPDATE charges SET status = 'failed' WHERE id = $1", [c.body.id]);
