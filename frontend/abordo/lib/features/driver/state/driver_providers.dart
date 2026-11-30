@@ -8,6 +8,7 @@ import '../../../core/config/app_config.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/providers.dart';
 import '../../../core/services/voice_service.dart';
+import '../../../core/utils/location_watch.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/polling.dart';
 import '../data/driver_repository.dart';
@@ -46,6 +47,8 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
   Timer? _gpsTimer;
   Position? _lastPos;
   bool _sending = false;
+  bool _gpsBusy = false;
+  LocationWatch? _gpsWatch; // se entera si el chofer prende el GPS o da el permiso con la pantalla ya abierta
 
   DriverRepository get _repo => ref.read(driverRepositoryProvider);
 
@@ -84,7 +87,9 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
     _timer?.cancel();
     _timer = shift.isActive ? Timer.periodic(AppConfig.driverPaymentsPoll, (_) => _poll()) : null;
     if (shift.isActive) {
-      if (_gps == null) unawaited(startGps());
+      _gpsWatch ??= LocationWatch(onChange: _gpsRecheck)..start();
+      // Solo se pide el permiso al empezar el turno; después se recupera solo sin volver a preguntar.
+      if (_gps == null) unawaited(startGps(ask: ref.read(gpsStatusProvider) == GpsStatus.off));
     } else {
       _stopGps();
     }
@@ -92,16 +97,18 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
 
   /// Pide el permiso (si hace falta) y empieza a seguir al teléfono. Se puede llamar de nuevo desde el aviso
   /// "Activar ubicación" cuando el chofer ya cambió el permiso en los ajustes.
-  Future<void> startGps() async {
+  Future<void> startGps({bool ask = true}) async {
+    if (_gpsBusy) return;
+    _gpsBusy = true;
     final status = ref.read(gpsStatusProvider.notifier);
-    status.state = GpsStatus.starting;
+    if (ask || status.state == GpsStatus.off) status.state = GpsStatus.starting;
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
         status.state = GpsStatus.serviceOff;
         return;
       }
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied && ask) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.deniedForever) {
         status.state = GpsStatus.deniedForever;
         return;
@@ -110,6 +117,7 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
         status.state = GpsStatus.denied;
         return;
       }
+      if (status.state != GpsStatus.ok) status.state = GpsStatus.starting; // permiso y GPS listos: solo falta la primera posición
       await _gps?.cancel();
       _gps = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
@@ -125,10 +133,35 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
       _gpsTimer = Timer.periodic(AppConfig.driverGpsEvery, (_) => _sendPosition());
     } catch (_) {
       status.state = GpsStatus.serviceOff;
+    } finally {
+      _gpsBusy = false;
     }
   }
 
+  /// Revisa de nuevo la ubicación durante el turno: si el chofer acaba de prender el GPS o de dar el permiso (aunque sea
+  /// desde los ajustes y con esta pantalla ya abierta), se activa sola; si lo apagó, se avisa al momento.
+  Future<void> _gpsRecheck() async {
+    final cur = state.valueOrNull;
+    if (cur == null || !cur.isActive || _gpsBusy) return;
+    final status = ref.read(gpsStatusProvider.notifier);
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (status.state != GpsStatus.serviceOff) {
+          await _gps?.cancel();
+          _gps = null;
+          status.state = GpsStatus.serviceOff;
+        }
+        return;
+      }
+      final healthy = _gps != null && (status.state == GpsStatus.ok || status.state == GpsStatus.starting);
+      if (healthy) return;
+      await startGps(ask: false);
+    } catch (_) {}
+  }
+
   void _stopGps() {
+    _gpsWatch?.stop();
+    _gpsWatch = null;
     _gps?.cancel();
     _gps = null;
     _gpsTimer?.cancel();

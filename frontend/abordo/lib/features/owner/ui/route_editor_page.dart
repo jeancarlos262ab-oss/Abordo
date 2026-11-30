@@ -9,7 +9,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../../core/network/api_exception.dart';
-import '../../../core/services/map_style.dart';
 import '../../../core/services/road_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
@@ -64,7 +63,9 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
 
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
-  String? _style; // estilo en modo planeta
+  int _attempt = 0; // cada intento crea el mapa de nuevo (si uno se queda sin cargar, se reintenta solo)
+  bool _failed = false;
+  Timer? _watchdog;
   bool _styleLoaded = false;
   bool _mapOn = false; // el mapa nativo se crea al terminar la transición de entrada
   bool _ready = false;
@@ -81,16 +82,6 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   @override
   void initState() {
     super.initState();
-    MapStyles.prefetch([for (final k in MapKind.values) k.style]);
-    _loadStyle();
-  }
-
-  /// Pide el estilo de la vista elegida con la proyección de planeta y recién entonces (re)carga el mapa.
-  Future<void> _loadStyle() async {
-    final kind = _kind;
-    final style = MapStyles.cached(kind.style) ?? await MapStyles.globe(kind.style);
-    if (!mounted || kind != _kind) return;
-    setState(() => _style = style);
   }
 
   @override
@@ -113,6 +104,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
 
   @override
   void dispose() {
+    _watchdog?.cancel();
     _anim?.removeStatusListener(_onAnim);
     _name.dispose();
     super.dispose();
@@ -170,7 +162,12 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   }
 
   Future<void> _onStyleLoaded() async {
-    _styleLoaded = true;
+    _watchdog?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _styleLoaded = true;
+      _failed = false;
+    });
     await _draw();
     if (!mounted || _ready) return;
     setState(() => _ready = true);
@@ -291,6 +288,36 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     }
   }
 
+  /// Si el mapa no termina de cargar su estilo, se vuelve a crear solo en vez de quedarse cargando; tras 3 intentos se
+  /// ofrece "Reintentar".
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _styleLoaded) return;
+      final cam = _map?.cameraPosition;
+      setState(() {
+        if (cam != null) _keepCam = cam;
+        _map = null;
+        if (_attempt >= 2) {
+          _failed = true;
+        } else {
+          _attempt++;
+          _armWatchdog();
+        }
+      });
+    });
+  }
+
+  void _retryMap() {
+    setState(() {
+      _failed = false;
+      _attempt++;
+      _map = null;
+      _styleLoaded = false;
+    });
+    _armWatchdog();
+  }
+
   Future<void> _pickKind() async {
     final chosen = await pickMapKind(context, _kind);
     if (chosen == null || chosen == _kind || !mounted) return;
@@ -299,12 +326,13 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
     setState(() {
       if (cam != null) _keepCam = cam;
       _kind = chosen;
-      _style = MapStyles.cached(chosen.style);
+      _attempt = 0;
+      _failed = false;
       _map = null;
       _styleLoaded = false;
       _gen++;
     });
-    _loadStyle();
+    _armWatchdog();
   }
 
   Future<void> _toggle3d() async {
@@ -413,22 +441,35 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: p.field),
-                if (_mapOn && _style != null)
+                if (_mapOn && !_failed)
                   MapLibreMap(
-                    key: ValueKey(_kind),
-                    styleString: _style!,
+                    key: ValueKey('${_kind.name}-$_attempt'),
+                    styleString: _kind.style,
                     minMaxZoomPreference: const MinMaxZoomPreference(0, 22), // se puede alejar hasta ver el planeta entero
                     initialCameraPosition: _keepCam ?? CameraPosition(
                       target: _bounds == null ? (_stops.isEmpty ? _mexico : _ll(_stops.first)) : LatLng((_bounds!.southwest.latitude + _bounds!.northeast.latitude) / 2, (_bounds!.southwest.longitude + _bounds!.northeast.longitude) / 2),
                       zoom: _stops.isEmpty ? 4.5 : 12,
                       tilt: _stops.isEmpty ? 0 : _tilt,
                     ),
-                    onMapCreated: (c) => _map = c,
+                    onMapCreated: (c) {
+                      _map = c;
+                      if (!_styleLoaded) _armWatchdog();
+                    },
                     onStyleLoadedCallback: _onStyleLoaded,
                     onMapClick: (_, ll) => _addAt(ll.latitude, ll.longitude),
                     compassEnabled: false,
                     myLocationEnabled: _located,
                     gestureRecognizers: {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())},
+                  ),
+                if (_failed)
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('No pudimos cargar el mapa.', style: Theme.of(context).textTheme.bodyMedium),
+                        TextButton(onPressed: _retryMap, child: const Text('Reintentar')),
+                      ],
+                    ),
                   ),
                 // Cabecera igual a la del mapa del pasajero: botones sin fondo sobre un degradado suave.
                 Positioned(

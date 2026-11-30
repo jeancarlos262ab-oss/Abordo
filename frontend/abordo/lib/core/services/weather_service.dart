@@ -86,11 +86,11 @@ class WeatherService {
 
   /// Posición aproximada de la persona (basta la precisión de ciudad, así gasta poca batería).
   /// Si algo falla devuelve el motivo; no se inventa un lugar.
-  Future<({({double lat, double lon})? pos, WeatherProblem? problem})> _position() async {
+  Future<({({double lat, double lon})? pos, WeatherProblem? problem})> _position({bool ask = true}) async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return (pos: null, problem: WeatherProblem.gpsOff);
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied && ask) perm = await Geolocator.requestPermission();
       if (perm == LocationPermission.deniedForever) return (pos: null, problem: WeatherProblem.blocked);
       if (perm == LocationPermission.denied) return (pos: null, problem: WeatherProblem.denied);
       Position? pos;
@@ -110,8 +110,9 @@ class WeatherService {
   }
 
   /// Clima actual en la ubicación de la persona, o el motivo por el que no se pudo.
-  Future<WeatherResult> current() async {
-    final loc = await _position();
+  /// [ask] = false en los reintentos automáticos: se revisa el permiso pero no se vuelve a mostrar el diálogo.
+  Future<WeatherResult> current({bool ask = true}) async {
+    final loc = await _position(ask: ask);
     final p = loc.pos;
     if (p == null) return (weather: null, problem: loc.problem);
     try {

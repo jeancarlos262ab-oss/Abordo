@@ -30,16 +30,6 @@ class ApiClient {
   final String? Function() _getToken;
   final void Function() _onUnauthorized;
 
-  /// Despierta el servidor (Render gratis se duerme) en cuanto abre la app, sin bloquear ni mostrar errores.
-  static Future<void> wakeServer() async {
-    try {
-      await Dio(BaseOptions(connectTimeout: AppConfig.connectTimeout, receiveTimeout: const Duration(seconds: 90)))
-          .get<Object?>('${AppConfig.apiUrl}/health');
-    } catch (_) {
-      // Es solo un calentamiento: si falla, la primera petición real reintentará.
-    }
-  }
-
   Future<Json> get(String path, {Json? query}) => _send('GET', path, query: query);
   Future<Json> post(String path, {Object? body}) => _send('POST', path, body: body ?? <String, dynamic>{});
   Future<Json> put(String path, {Object? body}) => _send('PUT', path, body: body);

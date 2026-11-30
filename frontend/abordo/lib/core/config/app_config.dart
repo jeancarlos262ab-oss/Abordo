@@ -1,14 +1,13 @@
-/// Configuración en tiempo de compilación. Por defecto apunta al backend en Render; para otro servidor:
-///   `flutter run --dart-define=API_URL=https://otro-servidor.com`
-/// Backend local desde el emulador de Android (10.0.2.2 es el "localhost" de tu computadora):
-///   `flutter run --dart-define=API_URL=http://10.0.2.2:3000`
+/// Configuración en tiempo de compilación. Por defecto apunta al backend en AWS (API Gateway + Lambda); para otro
+/// stage (por ejemplo producción), SIN `/api` al final:
+///   `flutter run --dart-define=API_URL=https://otro-id.execute-api.us-east-2.amazonaws.com`
 abstract final class AppConfig {
-  static const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://abordo.onrender.com');
+  static const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://o121hn7j39.execute-api.us-east-2.amazonaws.com');
 
-  /// Render (plan gratuito) apaga el servidor tras un rato sin uso y la primera petición tarda hasta ~1 min en
-  /// despertarlo; con timeouts cortos la app mostraría un falso "sin internet". Sin señal el error es inmediato.
-  static const connectTimeout = Duration(seconds: 30);
-  static const receiveTimeout = Duration(seconds: 60);
+  /// Lambda tarda un par de segundos en la primera petición tras un rato sin uso (arranque en frío) y API Gateway corta a
+  /// los 30 s; con timeouts muy cortos la app mostraría un falso "sin internet". Sin señal el error es inmediato.
+  static const connectTimeout = Duration(seconds: 15);
+  static const receiveTimeout = Duration(seconds: 35);
 
   /// Zona horaria de operación: México (CDMX) no usa horario de verano, UTC−6 fijo.
   static const mxUtcOffsetHours = -6;

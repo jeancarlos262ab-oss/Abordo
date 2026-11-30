@@ -158,14 +158,16 @@ class _HomePageState extends ConsumerState<HomePage> {
                       SizedBox(
                         width: double.infinity,
                         height: Dimens.buttonHeight,
-                        child: FilledButton.icon(
+                        // Sin fondo y solo con contorno, como los botones secundarios de la app.
+                        child: OutlinedButton.icon(
                           onPressed: () => Navigator.of(context).push(RouteMapPage.route(title: 'Rutas con CoDi')),
                           icon: const Icon(AppIcons.mapPin, size: 20),
                           label: const Text('Ver rutas que usan CoDi'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.ink,
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.transparent,
                             foregroundColor: Colors.white,
                             elevation: 0,
+                            side: const BorderSide(color: Colors.white, width: 1.4),
                             shape: const StadiumBorder(),
                             textStyle: text.labelLarge,
                           ),

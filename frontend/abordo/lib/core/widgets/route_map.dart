@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import '../network/network_activity.dart';
 import 'big_loader.dart';
@@ -14,7 +15,6 @@ import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../network/api_exception.dart';
-import '../services/map_style.dart';
 import '../services/road_router.dart';
 import '../state/live_buses_provider.dart';
 import '../state/routes_provider.dart';
@@ -116,13 +116,15 @@ class RouteMap extends StatefulWidget {
 class _RouteMapState extends State<RouteMap> {
   MapLibreMapController? _map;
   MapKind _kind = MapKind.light;
-  String? _style; // el estilo en modo planeta (se pide antes de crear el mapa)
+  int _attempt = 0; // cada intento crea el mapa de nuevo (si uno se queda sin cargar, se reintenta solo)
+  bool _failed = false; // se agotaron los reintentos: se muestra "Reintentar"
+  Timer? _watchdog;
   bool _ready = false;
   bool _styleLoaded = false;
   bool _is3d = true;
   bool _located = false;
   CameraPosition? _keepCam; // cámara a conservar al cambiar de vista (el mapa se vuelve a crear)
-  bool _flattened = false; // se aplanó la inclinación para que se vea el planeta al alejar
+
   int _gen = 0; // evita que dos redibujados seguidos se mezclen
   final _bus = BusLayer();
   String? _followId;
@@ -162,12 +164,11 @@ class _RouteMapState extends State<RouteMap> {
     super.initState();
     _followId = widget.followBusId;
     _bus.onFrame = _onBusFrame;
-    MapStyles.prefetch([for (final k in MapKind.values) k.style]);
-    _loadStyle();
   }
 
   @override
   void dispose() {
+    _watchdog?.cancel();
     _bus.dispose();
     super.dispose();
   }
@@ -306,15 +307,22 @@ class _RouteMapState extends State<RouteMap> {
   }
 
   Future<void> _onStyleLoaded() async {
-    _styleLoaded = true;
-    await _draw();
-    final c = _map;
-    if (c != null && mounted) await _bus.attach(c, widget.buses);
-    if (mounted && !_ready) {
+    _watchdog?.cancel();
+    if (!mounted) return;
+    // Primero se marca como listo (el mapa ya se ve) y luego se dibuja: el cálculo de calles puede tardar o fallar
+    // sin que por eso el mapa se quede "cargando".
+    setState(() {
+      _styleLoaded = true;
+      _failed = false;
+    });
+    if (!_ready) {
       setState(() => _ready = true);
       widget.onReady?.call();
       _fit(animate: false);
     }
+    await _draw();
+    final c = _map;
+    if (c != null && mounted) await _bus.attach(c, widget.buses);
   }
 
   @override
@@ -348,27 +356,34 @@ class _RouteMapState extends State<RouteMap> {
     await _map?.moveCamera(CameraUpdate.tiltTo(_tilt));
   }
 
-  Future<void> _toggle3d() async {
-    setState(() => _is3d = !_is3d);
-    _flattened = false;
-    final z = _map?.cameraPosition?.zoom ?? 99;
-    await _map?.animateCamera(CameraUpdate.tiltTo(z < _globeZoom ? 0 : _tilt));
+  /// Al tocar el punto (o el bus) de una unidad, la cámara hace zoom hasta ella.
+  Future<void> _onMapTap(LatLng tap) async {
+    final c = _map;
+    if (c == null || widget.buses.isEmpty) return;
+    final zoom = c.cameraPosition?.zoom ?? 13;
+    // Tolerancia de ~44 px del dedo, convertida a metros según el zoom (el punto es chico y el bus 3D de lejos también).
+    final tolM = 44 * 78271.5 * math.cos(tap.latitude * math.pi / 180) / math.pow(2, zoom);
+    LiveBus? hit;
+    var best = tolM;
+    for (final b in widget.buses) {
+      final shown = _bus.positionOf(b.id);
+      final lat = shown?.lat ?? b.lat, lng = shown?.lng ?? b.lng;
+      final dy = (lat - tap.latitude) * 111320;
+      final dx = (lng - tap.longitude) * 111320 * math.cos(tap.latitude * math.pi / 180);
+      final d = math.sqrt(dx * dx + dy * dy);
+      if (d <= best) {
+        best = d;
+        hit = b;
+      }
+    }
+    if (hit == null) return;
+    final shown = _bus.positionOf(hit.id);
+    await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(shown?.lat ?? hit.lat, shown?.lng ?? hit.lng), 18));
   }
 
-  /// Por debajo de este zoom la Tierra se ve como planeta: con la cámara inclinada se vería recortada, así que se aplana.
-  static const _globeZoom = 5.0;
-
-  void _globeTilt(CameraPosition cam) {
-    if (_followId != null || _touching) return;
-    if (cam.zoom < _globeZoom) {
-      if (cam.tilt > 1) {
-        _flattened = true;
-        _map?.animateCamera(CameraUpdate.tiltTo(0));
-      }
-    } else if (_flattened) {
-      _flattened = false;
-      if (_is3d && cam.tilt < 1) _map?.animateCamera(CameraUpdate.tiltTo(_tilt3d));
-    }
+  Future<void> _toggle3d() async {
+    setState(() => _is3d = !_is3d);
+    await _map?.animateCamera(CameraUpdate.tiltTo(_tilt));
   }
 
   Future<void> _goToMe() async {
@@ -387,12 +402,34 @@ class _RouteMapState extends State<RouteMap> {
     }
   }
 
-  /// Pide el estilo de la vista elegida con la proyección de planeta y recién entonces (re)carga el mapa.
-  Future<void> _loadStyle() async {
-    final kind = _kind;
-    final style = MapStyles.cached(kind.style) ?? await MapStyles.globe(kind.style);
-    if (!mounted || kind != _kind) return;
-    setState(() => _style = style);
+  /// Si el mapa no termina de cargar su estilo (red lenta, plataforma que no avisó), se vuelve a crear solo en vez de
+  /// quedarse cargando para siempre; tras 3 intentos se ofrece "Reintentar".
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _styleLoaded) return;
+      final cam = _map?.cameraPosition;
+      setState(() {
+        if (cam != null) _keepCam = cam;
+        _map = null;
+        if (_attempt >= 2) {
+          _failed = true;
+        } else {
+          _attempt++;
+          _armWatchdog();
+        }
+      });
+    });
+  }
+
+  void _retry() {
+    setState(() {
+      _failed = false;
+      _attempt++;
+      _map = null;
+      _styleLoaded = false;
+    });
+    _armWatchdog();
   }
 
   /// Cambiar de vista vuelve a crear el mapa (en vez de cambiarle el estilo "en caliente", que a veces se quedaba en la
@@ -404,24 +441,24 @@ class _RouteMapState extends State<RouteMap> {
     setState(() {
       if (cam != null) _keepCam = cam;
       _kind = chosen;
-      _style = MapStyles.cached(chosen.style); // ya lista si se precargó; si no, se espera un momento
+      _attempt = 0;
+      _failed = false;
       _map = null;
       _styleLoaded = false;
-      _flattened = false;
       _gen++;
     });
-    _loadStyle();
+    _armWatchdog();
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final text = Theme.of(context).textTheme;
-    final Widget map = _style == null
+    final Widget map = _failed
         ? const SizedBox.shrink()
         : MapLibreMap(
-      key: ValueKey(_kind),
-      styleString: _style!,
+      key: ValueKey('${_kind.name}-$_attempt'),
+      styleString: _kind.style,
       initialCameraPosition: _keepCam ??
           CameraPosition(
             target: _center,
@@ -429,13 +466,15 @@ class _RouteMapState extends State<RouteMap> {
             tilt: _bounds == null && widget.buses.isEmpty ? 0 : _tilt, // sin rutas se ve el país/planeta: sin inclinar
           ),
       minMaxZoomPreference: const MinMaxZoomPreference(0, 22), // se puede alejar hasta ver el planeta entero
-      onMapCreated: (c) => _map = c,
+      onMapCreated: (c) {
+        _map = c;
+        if (!_styleLoaded) _armWatchdog();
+      },
       onStyleLoadedCallback: _onStyleLoaded,
+      onMapClick: widget.interactive && widget.onTap == null ? (_, ll) => _onMapTap(ll) : null,
       onCameraIdle: () {
-        final cam = _map?.cameraPosition;
-        if (cam == null) return;
-        _bus.setZoom(cam.zoom);
-        _globeTilt(cam);
+        final z = _map?.cameraPosition?.zoom;
+        if (z != null) _bus.setZoom(z);
       },
       compassEnabled: false, // la brújula está entre los botones laterales
       myLocationEnabled: _located,
@@ -461,7 +500,17 @@ class _RouteMapState extends State<RouteMap> {
             onPointerCancel: _pointerUp,
             child: map,
           ),
-          if (widget.showLoader && !_ready) Positioned(right: 14, top: widget.loaderTop, child: const MapLoader()),
+          if (_failed)
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('No pudimos cargar el mapa.', style: text.bodyMedium),
+                  TextButton(onPressed: _retry, child: const Text('Reintentar')),
+                ],
+              ),
+            ),
+          if (widget.showLoader && !_failed && (!_ready || !_styleLoaded)) Positioned(right: 14, top: widget.loaderTop, child: const MapLoader()),
           if (widget.caption != null)
             Positioned(
               left: 12,
@@ -531,17 +580,27 @@ class _RouteMapState extends State<RouteMap> {
 }
 
 /// Hoja para elegir la vista del mapa (Estándar, Claro, Detallado, Satélite). La usan el mapa de los pasajeros y el
-/// editor de rutas del dueño, para que se vean y se manejen igual.
+/// editor de rutas del dueño, para que se vean y se manejen igual. Cuadrícula de 2×2 compacta, con una miniatura de cada vista.
 Future<MapKind?> pickMapKind(BuildContext context, MapKind current) => showFormSheet<MapKind>(
       context,
       title: 'Vista del mapa',
-      builder: (ctx) => Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          for (final k in MapKind.values) MapKindTile(kind: k, selected: k == current, onTap: () => Navigator.of(ctx).pop(k)),
-        ],
-      ),
+      builder: (ctx) {
+        const kinds = MapKind.values;
+        Widget tile(MapKind k) => Expanded(child: MapKindTile(kind: k, selected: k == current, onTap: () => Navigator.of(ctx).pop(k)));
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < kinds.length; i += 2) ...[
+              if (i > 0) const SizedBox(height: 10),
+              Row(children: [
+                tile(kinds[i]),
+                const SizedBox(width: 10),
+                if (i + 1 < kinds.length) tile(kinds[i + 1]) else const Spacer(),
+              ]),
+            ],
+          ],
+        );
+      },
     );
 
 /// Botón redondo oscuro de los controles laterales del mapa (el mismo en todos los mapas de la app).
@@ -579,42 +638,128 @@ class MapButton extends StatelessWidget {
   }
 }
 
+/// Opción de la hoja de vistas: miniatura del mapa, nombre y una línea corta; la elegida lleva borde rosa y una marca.
 class MapKindTile extends StatelessWidget {
   const MapKindTile({required this.kind, required this.selected, required this.onTap});
   final MapKind kind;
   final bool selected;
   final VoidCallback onTap;
 
+  static String _hint(MapKind k) => switch (k) {
+        MapKind.standard => 'Calles y parques',
+        MapKind.light => 'Limpio y suave',
+        MapKind.detailed => 'Con edificios',
+        MapKind.satellite => 'Fotos aéreas',
+      };
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final text = Theme.of(context).textTheme;
+    final r = BorderRadius.circular(Dimens.rMd);
     return Semantics(
       button: true,
       selected: selected,
-      label: kind.label,
+      label: '${kind.label}. ${_hint(kind)}',
       excludeSemantics: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Dimens.rMd),
-        onTap: onTap,
-        child: Container(
-          width: 120,
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            color: selected ? AppColors.ink : AppColors.ink.withOpacity(.55),
-            borderRadius: BorderRadius.circular(Dimens.rMd),
-          ),
-          child: Column(
-            children: [
-              Icon(kind.icon, size: 28, color: Colors.white),
-              const SizedBox(height: 8),
-              Text(kind.label, style: text.labelLarge?.copyWith(color: Colors.white)),
-            ],
+      child: Material(
+        color: selected ? AppColors.roseButton.withOpacity(.2) : p.card,
+        borderRadius: r,
+        child: InkWell(
+          borderRadius: r,
+          onTap: onTap,
+          child: Ink(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              borderRadius: r,
+              border: Border.all(color: selected ? AppColors.roseButton : p.border, width: selected ? 2 : 1),
+            ),
+            child: Row(
+              children: [
+                SizedBox(width: 46, height: 46, child: _MapSwatch(kind: kind)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(kind.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelLarge?.copyWith(color: p.text, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 2),
+                      Text(_hint(kind), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
+                    ],
+                  ),
+                ),
+                if (selected)
+                  Container(
+                    width: 20,
+                    height: 20,
+                    margin: const EdgeInsets.only(left: 4),
+                    decoration: const BoxDecoration(color: AppColors.roseButton, shape: BoxShape.circle),
+                    child: const Icon(Icons.check_rounded, size: 14, color: AppColors.ink),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// Miniatura de una vista del mapa: colores y trazos que recuerdan al estilo real.
+class _MapSwatch extends StatelessWidget {
+  const _MapSwatch({required this.kind});
+  final MapKind kind;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(Dimens.rSm),
+        child: CustomPaint(painter: _SwatchPainter(kind)),
+      );
+}
+
+class _SwatchPainter extends CustomPainter {
+  const _SwatchPainter(this.kind);
+  final MapKind kind;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final rect = Offset.zero & size;
+    final sat = kind == MapKind.satellite;
+    final (Color a, Color b) = switch (kind) {
+      MapKind.standard => (const Color(0xFFF3EFE6), const Color(0xFFE7E2D4)),
+      MapKind.light => (const Color(0xFFF7F5F6), const Color(0xFFE9E6E8)),
+      MapKind.detailed => (const Color(0xFFE6ECF2), const Color(0xFFD5DEE8)),
+      MapKind.satellite => (const Color(0xFF2F5A3F), const Color(0xFF16303F)),
+    };
+    canvas.drawRect(rect, Paint()..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [a, b]).createShader(rect));
+
+    Paint line(Color c, double wd) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = wd
+      ..strokeCap = StrokeCap.round;
+    if (sat) {
+      canvas.drawCircle(Offset(w * .3, h * .7), w * .22, Paint()..color = const Color(0xFF3F7A52).withOpacity(.7));
+      canvas.drawPath(Path()..moveTo(-2, h * .35)..quadraticBezierTo(w * .5, h * .2, w + 2, h * .5), line(const Color(0xFF8FB7C9).withOpacity(.8), 5));
+    } else {
+      if (kind == MapKind.standard) canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(w * .06, h * .08, w * .3, h * .26), const Radius.circular(4)), Paint()..color = const Color(0xFFCFE5C4));
+      if (kind == MapKind.detailed) {
+        for (final r in [Rect.fromLTWH(w * .1, h * .12, w * .22, h * .2), Rect.fromLTWH(w * .62, h * .62, w * .26, h * .24)]) {
+          canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(2)), Paint()..color = const Color(0xFFC3CFDC));
+        }
+      }
+      canvas.drawLine(Offset(-2, h * .62), Offset(w + 2, h * .4), line(Colors.white, 5));
+      canvas.drawLine(Offset(w * .55, -2), Offset(w * .4, h + 2), line(Colors.white, 4));
+    }
+    // La ruta de ABORDO, en rosa, sobre todas las vistas.
+    canvas.drawPath(Path()..moveTo(w * .12, h * .86)..quadraticBezierTo(w * .5, h * .7, w * .88, h * .16), line(AppColors.rose, 3));
+    canvas.drawCircle(Offset(w * .88, h * .16), 3, Paint()..color = AppColors.ink);
+  }
+
+  @override
+  bool shouldRepaint(_SwatchPainter old) => old.kind != kind;
 }
 
 /// Girador de la esquina: solo el icono negro, sin fondo.

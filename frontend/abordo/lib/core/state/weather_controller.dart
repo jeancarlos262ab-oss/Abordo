@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers.dart';
 import '../services/weather_service.dart';
+import '../utils/location_watch.dart';
 
 final weatherServiceProvider = Provider<WeatherService>((_) => WeatherService());
 
@@ -51,13 +52,33 @@ class WeatherController extends Notifier<Weather?> {
       return null; // desactivado (o aún leyendo la preferencia): no se pide ubicación
     }
     final timer = Timer.periodic(_every, (_) => refresh());
-    ref.onDispose(timer.cancel);
+    // Si no había ubicación (GPS apagado o sin permiso) y la persona la activa con la pantalla ya abierta, el clima se
+    // consulta solo: al prender el GPS, al volver de los ajustes o a los pocos segundos de dar el permiso.
+    final watch = LocationWatch(onChange: () {
+      if (ref.read(weatherProblemProvider) != null || state == null) refresh(ask: false);
+    })..start();
+    ref.onDispose(() {
+      timer.cancel();
+      watch.stop();
+    });
     Future.microtask(refresh);
     return null;
   }
 
-  Future<void> refresh() async {
-    final r = await ref.read(weatherServiceProvider).current();
+  bool _busy = false;
+
+  Future<void> refresh({bool ask = true}) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _refresh(ask);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _refresh(bool ask) async {
+    final r = await ref.read(weatherServiceProvider).current(ask: ask);
     if (ref.read(weatherEnabledProvider) != true) return; // lo apagaron mientras consultaba
     ref.read(weatherProblemProvider.notifier).set(r.weather == null ? r.problem : null);
     if (r.weather != null) state = r.weather; // si falla se conserva el último clima conocido

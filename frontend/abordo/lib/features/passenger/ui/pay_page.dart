@@ -163,6 +163,18 @@ class _Pending extends StatelessWidget {
           ),
           const SizedBox(height: 16),
         ],
+        if (charge.qrPayload == null && charge.paymentLink == null) ...[
+          // Cobro por notificación push: no hay QR que mostrar; el pasajero debe autorizar en su banco.
+          AppCard(
+            shadow: false,
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              'Te enviamos una solicitud de cobro CoDi a tu celular. Ábrela en la app de tu banco y autoriza el pago.',
+              style: text.titleMedium,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         const _WaitingBanner(),
         const SizedBox(height: 16),
         PassengerRouteCard(charge: charge),

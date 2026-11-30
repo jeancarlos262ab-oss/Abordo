@@ -1,0 +1,6 @@
+# Solo para desarrollo y pruebas (en Lambda, boto3 ya viene en el runtime y bcrypt/PyJWT van en la capa)
+boto3
+bcrypt>=4.2,<6
+PyJWT>=2.8,<3
+pytest>=8
+moto[dynamodb,kms,secretsmanager]>=5

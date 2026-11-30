@@ -11,7 +11,6 @@ import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
 import '../utils/motion.dart';
 import '../utils/route_path.dart';
-import '../services/map_style.dart';
 import 'route_map.dart' show MapLoader;
 
 /// Mapa vectorial con inclinación 3D (edificios en relieve) que muestra el recorrido de una ruta
@@ -50,14 +49,33 @@ class _RouteMap3DState extends State<RouteMap3D> {
   Timer? _spin;
   double _bearing = 20;
   bool _ready = false;
-  String? _style; // estilo en modo planeta
+  int _attempt = 0; // cada intento crea el mapa de nuevo si el anterior no terminó de cargar
+  bool _failed = false;
+  Timer? _watchdog;
 
-  @override
-  void initState() {
-    super.initState();
-    MapStyles.globe(RouteMap3D.styleUrl).then((s) {
-      if (mounted) setState(() => _style = s);
+  void _armWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = Timer(const Duration(seconds: 12), () {
+      if (!mounted || _ready) return;
+      setState(() {
+        _map = null;
+        if (_attempt >= 2) {
+          _failed = true;
+        } else {
+          _attempt++;
+          _armWatchdog();
+        }
+      });
     });
+  }
+
+  void _retry() {
+    setState(() {
+      _failed = false;
+      _attempt++;
+      _map = null;
+    });
+    _armWatchdog();
   }
 
   LatLng _ll(GeoPoint p) => LatLng(p.lat, p.lng);
@@ -87,6 +105,7 @@ class _RouteMap3DState extends State<RouteMap3D> {
     // Salida y destino.
     await c.addCircle(CircleOptions(geometry: line.first, circleRadius: 8, circleColor: '#231F20'));
     await c.addCircle(CircleOptions(geometry: line.last, circleRadius: 10, circleColor: '#F7B5CD'));
+    _watchdog?.cancel();
     if (!mounted) return;
     setState(() => _ready = true);
     _startSpin();
@@ -103,6 +122,7 @@ class _RouteMap3DState extends State<RouteMap3D> {
 
   @override
   void dispose() {
+    _watchdog?.cancel();
     _spin?.cancel();
     super.dispose();
   }
@@ -118,12 +138,16 @@ class _RouteMap3DState extends State<RouteMap3D> {
         fit: StackFit.expand,
         children: [
           ColoredBox(color: p.field),
-          if (_style != null)
+          if (!_failed)
           MapLibreMap(
-            styleString: _style!,
+            key: ValueKey(_attempt),
+            styleString: RouteMap3D.styleUrl,
             minMaxZoomPreference: const MinMaxZoomPreference(0, 22),
             initialCameraPosition: CameraPosition(target: _center, zoom: _zoom, tilt: widget.tilt, bearing: _bearing),
-            onMapCreated: (c) => _map = c,
+            onMapCreated: (c) {
+              _map = c;
+              if (!_ready) _armWatchdog();
+            },
             onStyleLoadedCallback: _onStyleLoaded,
             compassEnabled: false,
             rotateGesturesEnabled: widget.interactive,
@@ -132,7 +156,17 @@ class _RouteMap3DState extends State<RouteMap3D> {
             zoomGesturesEnabled: widget.interactive,
             gestureRecognizers: widget.interactive ? {Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer())} : null,
           ),
-          if (!_ready) const Positioned(right: 14, top: 12, child: MapLoader()),
+          if (_failed)
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('No pudimos cargar el mapa.', style: text.bodyMedium),
+                  TextButton(onPressed: _retry, child: const Text('Reintentar')),
+                ],
+              ),
+            ),
+          if (!_ready && !_failed) const Positioned(right: 14, top: 12, child: MapLoader()),
           if (widget.caption != null)
             Positioned(
               left: 12,

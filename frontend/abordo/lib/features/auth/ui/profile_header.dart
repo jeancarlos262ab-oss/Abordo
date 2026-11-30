@@ -133,7 +133,7 @@ class ProfileAvatar extends ConsumerStatefulWidget {
 }
 
 class _ProfileAvatarState extends ConsumerState<ProfileAvatar> {
-  static const _maxBytes = 500 * 1024;
+  static const _maxBytes = 300 * 1024;
   bool _busy = false;
 
   /// Tipo de imagen según sus primeros bytes (lo que el servidor también comprueba).
