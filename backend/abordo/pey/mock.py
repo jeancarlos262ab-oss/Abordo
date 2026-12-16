@@ -20,6 +20,10 @@ class MockPeyClient:
             return {"valid": False, "reason": "invalid_credentials"}
         return {"valid": True, "holderName": self.holder_name}
 
+    def check_codi(self, credentials):
+        """El demo no necesita CoDi: siempre listo."""
+        return {"ready": True}
+
     def create_charge(self, credentials=None, amount_cents=0, concept="", **_):
         ref = f"mock_{clock.epoch_ms()}_{secrets.token_hex(4)}"
         from urllib.parse import quote

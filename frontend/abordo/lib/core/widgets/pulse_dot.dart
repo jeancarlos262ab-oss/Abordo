@@ -1,41 +1,28 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
-import '../utils/motion.dart';
+import '../utils/looping_animation.dart';
 
 /// Punto "en vivo" con un halo que se expande.
 class PulseDot extends StatefulWidget {
-  const PulseDot({super.key, this.color = AppColors.rose, this.size = 12});
-  final Color color;
+  const PulseDot({super.key, this.color, this.size = 12});
+  final Color? color;
   final double size;
 
   @override
   State<PulseDot> createState() => _PulseDotState();
 }
 
-class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
-
+class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin<PulseDot>, LoopingAnimation<PulseDot> {
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (reduceMotion(context)) {
-      _c.value = 0;
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat();
-    }
-  }
+  Duration get loopPeriod => const Duration(milliseconds: 1600);
 
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+  AnimationController get _c => loop;
 
   @override
   Widget build(BuildContext context) {
     final s = widget.size;
+    final color = widget.color ?? AppColors.rose;
     return ExcludeSemantics(
       child: SizedBox(
         width: s * 2.4,
@@ -48,9 +35,9 @@ class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin
               Container(
                 width: s + s * 1.4 * _c.value,
                 height: s + s * 1.4 * _c.value,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: widget.color.withOpacity(.45 * (1 - _c.value))),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: color.withOpacity(.45 * (1 - _c.value))),
               ),
-              Container(width: s, height: s, decoration: BoxDecoration(shape: BoxShape.circle, color: widget.color)),
+              Container(width: s, height: s, decoration: BoxDecoration(shape: BoxShape.circle, color: color)),
             ],
           ),
         ),

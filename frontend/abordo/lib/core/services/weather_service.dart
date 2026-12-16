@@ -17,9 +17,7 @@ class Weather {
   final bool storm;
 
   static const clear = Weather(cloudiness: 0, rain: 0);
-  static const cloudy = Weather(cloudiness: .85, rain: 0);
   static const rainy = Weather(cloudiness: 1, rain: .6);
-  static const stormy = Weather(cloudiness: 1, rain: 1, storm: true);
 
   /// Descripción corta para mostrar a la persona.
   String get label {

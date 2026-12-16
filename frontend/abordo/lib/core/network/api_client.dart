@@ -11,9 +11,11 @@ class ApiClient {
   ApiClient({
     required String? Function() getToken,
     required void Function() onUnauthorized,
+    String Function()? getMode,
     Dio? dio,
   })  : _getToken = getToken,
         _onUnauthorized = onUnauthorized,
+        _getMode = getMode,
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -30,6 +32,9 @@ class ApiClient {
   final String? Function() _getToken;
   final void Function() _onUnauthorized;
 
+  /// "demo" o "live": el servidor decide con qué dinero opera cada petición. Sin esto, siempre es demo.
+  final String Function()? _getMode;
+
   Future<Json> get(String path, {Json? query}) => _send('GET', path, query: query);
   Future<Json> post(String path, {Object? body}) => _send('POST', path, body: body ?? <String, dynamic>{});
   Future<Json> put(String path, {Object? body}) => _send('PUT', path, body: body);
@@ -43,7 +48,10 @@ class ApiClient {
         path,
         data: body,
         queryParameters: query,
-        options: Options(method: method, headers: {if (token != null) 'Authorization': 'Bearer $token'}),
+        options: Options(method: method, headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+          if (_getMode != null) 'X-Abordo-Mode': _getMode(),
+        }),
       );
       final data = res.data;
       return data is Map<String, dynamic> ? data : <String, dynamic>{};
@@ -60,7 +68,11 @@ class ApiClient {
     if (status == 401 && _getToken() != null) _onUnauthorized();
 
     if (error is Map && error['message'] is String) {
-      return ApiException(error['message'] as String, status: status, code: error['code'] as String?);
+      // Un 400 de validación trae el motivo concreto en `details` ("Ese PIN es muy fácil…"): es más útil que el genérico.
+      final details = error['details'];
+      final reason = details is List && details.isNotEmpty && details.first is Map ? (details.first as Map)['mensaje'] : null;
+      final message = status == 400 && reason is String && reason.isNotEmpty ? reason : error['message'] as String;
+      return ApiException(message, status: status, code: error['code'] as String?);
     }
     // Un 409 sin mensaje del servidor no dice qué chocó: no se asume que sea un usuario repetido.
     if (status == 409) return ApiException('Eso ya existe o está en uso. Revísalo e intenta de nuevo.', status: status, code: 'duplicate');

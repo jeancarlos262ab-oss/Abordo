@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/widgets/pulse_dot.dart';
 import '../../../core/widgets/route_map.dart';
 import '../domain/passenger_models.dart';
 import '../state/passenger_providers.dart';
@@ -27,7 +27,7 @@ class PassengerRouteCard extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
-          label: bus == null ? 'Mapa del camino de la ruta ${charge.route}' : 'Mapa de la ruta ${charge.route} con tu unidad en vivo',
+          label: bus == null ? 'Mapa del camino de la ruta ${charge.route}' : 'Mapa de la ruta ${charge.route} con la ubicación de tu unidad',
           child: ClipRRect(
             borderRadius: BorderRadius.circular(Dimens.rXl),
             child: DecoratedBox(
@@ -46,11 +46,11 @@ class PassengerRouteCard extends ConsumerWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              if (bus != null) const PulseDot(size: 7, color: AppColors.success) else Icon(Icons.location_searching, size: 16, color: p.muted),
-              SizedBox(width: bus != null ? 2 : 8),
+              Icon(bus != null ? AppIcons.bus : Icons.location_searching, size: 16, color: p.muted),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  bus != null ? 'Tu unidad en vivo. Toca el botón del bus para seguirla.' : 'Esta unidad no está compartiendo su ubicación ahora.',
+                  bus != null ? 'Así va tu unidad ahora mismo. Toca el botón del bus para seguirla.' : 'Esta unidad no está compartiendo su ubicación ahora.',
                   style: text.bodySmall?.copyWith(color: p.muted),
                 ),
               ),

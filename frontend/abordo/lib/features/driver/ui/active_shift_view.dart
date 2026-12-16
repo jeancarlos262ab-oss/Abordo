@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -11,9 +9,10 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/dates.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/theme/app_tones.dart';
+import '../../../core/utils/periodic_rebuild.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/bus_image.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/pulse_dot.dart';
 import '../../../core/widgets/stat_tile.dart';
@@ -31,23 +30,21 @@ class ActiveShiftView extends ConsumerStatefulWidget {
   ConsumerState<ActiveShiftView> createState() => _ActiveShiftViewState();
 }
 
-class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
+class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> with PeriodicRebuild<ActiveShiftView> {
   bool _ending = false;
-  Timer? _tick;
+
+  // Refresca "hace X min" y el tiempo en turno.
+  @override
+  Duration get rebuildEvery => const Duration(seconds: 30);
 
   @override
   void initState() {
     super.initState();
     WakelockPlus.enable();
-    // Refresca "hace X min" y el tiempo en turno.
-    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
   }
 
   @override
   void dispose() {
-    _tick?.cancel();
     WakelockPlus.disable();
     super.dispose();
   }
@@ -116,6 +113,8 @@ class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
     final last = s.recent.isEmpty ? null : s.recent.first;
     final older = s.recent.skip(1).toList();
     final unit = s.unit!;
+    final gps = ref.watch(gpsStatusProvider);
+    final gpsProblem = gps == GpsStatus.denied || gps == GpsStatus.deniedForever || gps == GpsStatus.serviceOff;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -133,7 +132,7 @@ class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
               children: [
                 Row(
                   children: [
-                    const PulseDot(size: 10, color: AppColors.success),
+                    PulseDot(size: 10, color: AppColors.success),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -174,7 +173,7 @@ class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
                             Container(
                               width: 76,
                               height: 76,
-                              decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.success),
+                              decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.success),
                               child: const Icon(AppIcons.check, size: 40, color: Colors.white),
                             ),
                             const SizedBox(width: 16),
@@ -199,52 +198,22 @@ class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
           ),
         ),
         const SizedBox(height: 14),
-        // Cifras del turno.
-        Row(
-          children: [
-            Expanded(child: MiniStat(icon: AppIcons.groups, label: s.count == 1 ? 'Pasajero' : 'Pasajeros', value: '${s.count}')),
-            const SizedBox(width: 12),
-            Expanded(child: MiniStat(icon: AppIcons.timer, label: 'En turno', value: _duration(s.startedAt))),
-          ],
-        ),
-        const SizedBox(height: 14),
-        // Unidad del turno.
-        AppCard(
-          radius: Dimens.rXl,
-          padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
-          semanticLabel: 'Unidad ${unit.label}, ${unit.route}, pasaje ${Money.spoken(unit.fareCents)}.',
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('TU UNIDAD', style: text.labelSmall?.copyWith(color: p.muted)),
-                    const SizedBox(height: 2),
-                    Text(unit.label, style: text.titleLarge, overflow: TextOverflow.ellipsis),
-                    Text(unit.route, style: text.bodyMedium?.copyWith(color: p.muted), overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 6),
-                    Text('Pasaje ${Money.format(unit.fareCents)}', style: text.labelLarge),
-                  ],
-                ),
-              ),
-              const BusImage(width: 110),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        // Ubicación: es lo que permite que el dueño y los pasajeros vean la unidad en el mapa.
-        _GpsCard(onRetry: () => ref.read(shiftProvider.notifier).startGps()),
-        const SizedBox(height: 14),
+        // Pasaje, tiempo en turno y ubicación: una sola franja (pasajeros y unidad ya están en la cabecera).
+        _StatusStrip(fareCents: unit.fareCents, duration: _duration(s.startedAt), gps: gps),
+        if (gpsProblem) ...[
+          const SizedBox(height: 12),
+          _GpsCard(onRetry: () => ref.read(shiftProvider.notifier).startGps()),
+        ],
+        const SizedBox(height: 12),
         // Aviso de voz.
         AppCard(
           radius: Dimens.rXl,
           onTap: () => ref.read(voiceEnabledProvider.notifier).set(!voice),
           semanticLabel: 'Aviso de voz ${voice ? 'encendido' : 'apagado'}. Toca para cambiar.',
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
           child: Row(
             children: [
-              IconTile(icon: voice ? AppIcons.speakerOn : AppIcons.speakerOff, size: 52),
+              IconTile(icon: voice ? AppIcons.speakerOn : AppIcons.speakerOff, size: 44),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -303,48 +272,91 @@ class _ActiveShiftViewState extends ConsumerState<ActiveShiftView> {
   }
 }
 
-/// Estado de la ubicación del chofer: todo bien (discreto) o qué hacer para activarla.
-class _GpsCard extends ConsumerWidget {
+/// Franja con los datos fijos del turno: pasaje, tiempo en turno y estado de la ubicación.
+class _StatusStrip extends StatelessWidget {
+  const _StatusStrip({required this.fareCents, required this.duration, required this.gps});
+  final int fareCents;
+  final String duration;
+  final GpsStatus gps;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final p = context.palette;
+    final (String gpsLabel, Color gpsColor) = switch (gps) {
+      GpsStatus.ok => ('Activa', AppColors.success),
+      GpsStatus.starting || GpsStatus.off => ('Buscando…', p.muted),
+      _ => ('Apagada', p.danger),
+    };
+    Widget cell(String label, Widget value) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: text.labelSmall?.copyWith(color: p.muted, letterSpacing: 1)),
+              const SizedBox(height: 4),
+              value,
+            ],
+          ),
+        );
+    Widget divider() => Container(width: 1, height: 34, margin: const EdgeInsets.symmetric(horizontal: 14), color: context.hairline);
+    return Semantics(
+      container: true,
+      label: 'Pasaje ${Money.spoken(fareCents)}. En turno $duration. Ubicación $gpsLabel.',
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(Dimens.rLg), border: Border.all(color: p.outline)),
+        child: Row(
+          children: [
+            cell('PASAJE', Text(Money.format(fareCents), style: tabular(text.titleMedium))),
+            divider(),
+            cell('EN TURNO', Text(duration, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            divider(),
+            cell(
+              'UBICACIÓN',
+              Row(
+                children: [
+                  Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: gpsColor)),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(gpsLabel, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Aviso cuando la ubicación no funciona: qué pasa y el botón para arreglarlo.
+class _GpsCard extends StatelessWidget {
   const _GpsCard({required this.onRetry});
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(gpsStatusProvider);
-    final text = Theme.of(context).textTheme;
-    final p = context.palette;
-    final ok = status == GpsStatus.ok || status == GpsStatus.starting || status == GpsStatus.off;
-    if (ok) {
-      return Row(
-        children: [
-          Icon(Icons.my_location, size: 16, color: p.muted),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              status == GpsStatus.ok ? 'Tu ubicación se comparte: tu dueño y los pasajeros ven por dónde vas.' : 'Buscando tu ubicación…',
-              style: text.bodySmall?.copyWith(color: p.muted),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) {
+    return Consumer(builder: (context, ref, _) {
+      final status = ref.watch(gpsStatusProvider);
+      final text = Theme.of(context).textTheme;
+      final (String msg, String action, VoidCallback tap) = switch (status) {
+        GpsStatus.deniedForever => ('El permiso de ubicación está bloqueado. Actívalo en los ajustes para que te vean en el mapa.', 'Abrir ajustes', () => Geolocator.openAppSettings()),
+        GpsStatus.serviceOff => ('Tu GPS está apagado. Préndelo para que tu dueño y los pasajeros te vean en el mapa.', 'Prender GPS', () => Geolocator.openLocationSettings()),
+        _ => ('Permite la ubicación para que tu dueño y los pasajeros te vean en el mapa.', 'Permitir ubicación', onRetry),
+      };
+      return AppCard(
+        radius: Dimens.rXl,
+        padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+        child: Row(
+          children: [
+            const Icon(Icons.location_off_outlined, size: 28),
+            const SizedBox(width: 14),
+            Expanded(child: Text(msg, style: text.bodyMedium)),
+            const SizedBox(width: 8),
+            TextButton(onPressed: tap, child: Text(action)),
+          ],
+        ),
       );
-    }
-    final (String msg, String action, VoidCallback tap) = switch (status) {
-      GpsStatus.deniedForever => ('El permiso de ubicación está bloqueado. Actívalo en los ajustes para que te vean en el mapa.', 'Abrir ajustes', () => Geolocator.openAppSettings()),
-      GpsStatus.serviceOff => ('Tu GPS está apagado. Préndelo para que tu dueño y los pasajeros te vean en el mapa.', 'Prender GPS', () => Geolocator.openLocationSettings()),
-      _ => ('Permite la ubicación para que tu dueño y los pasajeros te vean en el mapa.', 'Permitir ubicación', onRetry),
-    };
-    return AppCard(
-      radius: Dimens.rXl,
-      padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-      child: Row(
-        children: [
-          const Icon(Icons.location_off_outlined, size: 28),
-          const SizedBox(width: 14),
-          Expanded(child: Text(msg, style: text.bodyMedium)),
-          const SizedBox(width: 8),
-          TextButton(onPressed: tap, child: Text(action)),
-        ],
-      ),
-    );
+    });
   }
 }

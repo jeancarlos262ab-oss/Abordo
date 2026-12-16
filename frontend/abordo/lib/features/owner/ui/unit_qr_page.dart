@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_tones.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -30,9 +31,9 @@ class UnitQrPage extends StatelessWidget {
       hero: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(unit.label, style: text.headlineMedium?.copyWith(color: AppColors.ink)),
+          Text(unit.label, style: text.headlineMedium?.copyWith(color: context.inkColor)),
           const SizedBox(height: 4),
-          Text('${unit.route} · Pasaje ${Money.format(unit.fareCents)}', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+          Text('${unit.route}, pasaje ${Money.format(unit.fareCents)}', style: text.bodyLarge?.copyWith(color: context.palette.muted)),
         ],
       ),
       child: Column(
@@ -49,7 +50,6 @@ class UnitQrPage extends StatelessWidget {
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(Dimens.rMd),
                     border: Border.all(color: p.border, width: .8),
                   ),
                   child: QrImageView(data: unit.qrContent, size: 210, backgroundColor: Colors.white),

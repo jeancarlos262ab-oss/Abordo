@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class PeyConfig:
-    mode: str = "mock"  # mock | live
+    mode: str = "mock"  # mock (solo demo) | live (solo dinero real) | both (la app elige por petición; sin elegir = demo)
     base_url: str = "https://api.pey.mx"
     holder_check: str = "required"  # required | skip
     mock_pay_delay_s: float = 6
@@ -61,13 +61,13 @@ def load_config(env=os.environ) -> Config:
         holder_check=g("PEY_HOLDER_CHECK", "required"),
         mock_pay_delay_s=float(g("PEY_MOCK_PAY_DELAY_SECONDS", "6")),
     )
-    if pey.mode not in ("mock", "live"):
-        raise ValueError("PEY_MODE debe ser mock o live.")
+    if pey.mode not in ("mock", "live", "both"):
+        raise ValueError("PEY_MODE debe ser mock, live o both.")
     if pey.holder_check not in ("required", "skip"):
         raise ValueError("PEY_HOLDER_CHECK debe ser required o skip.")
     ttl = int(g("CHARGE_TTL_SECONDS", "360"))
-    if pey.mode == "live" and ttl < 360:
-        raise ValueError("Con PEY_MODE=live, CHARGE_TTL_SECONDS debe ser al menos 360: es la vigencia mínima que acepta pey.")
+    if pey.mode in ("live", "both") and ttl < 360:
+        raise ValueError("Con PEY_MODE=live o both, CHARGE_TTL_SECONDS debe ser al menos 360: es la vigencia mínima que acepta pey.")
     trust = TrustConfig(
         min_reports=int(g("TRUST_MIN_REPORTS", "3")),
         report_ratio=float(g("TRUST_REPORT_RATIO", "0.1")),
@@ -89,10 +89,36 @@ def load_config(env=os.environ) -> Config:
         trust=trust,
         charge_ttl_s=ttl,
         default_fare_cents=int(g("DEFAULT_FARE_CENTS", "1200")),
-        bcrypt_rounds=12 if prod else 4,
+        bcrypt_rounds=int(g("BCRYPT_ROUNDS", "12" if prod else "4")),
         rate_limits=g("RATE_LIMITS", "on" if prod else "off") == "on",
         public_routes_cache_s=float(g("PUBLIC_ROUTES_CACHE_SECONDS", "30" if prod else "0")),
     )
     if prod and not (cfg.secret_arn and cfg.kms_key_id):
         raise ValueError("En producción SECRET_ARN y KMS_KEY_ID son obligatorios.")
     return cfg
+
+
+MODES = ("demo", "live")
+MODE_HEADER = "x-abordo-mode"
+
+
+def resolve_mode(config: Config, requested) -> str:
+    """Modo de ESTA petición: "demo" (sin dinero) o "live" (dinero real con pey).
+
+    El servidor manda: con PEY_MODE=mock todo es demo y con PEY_MODE=live todo es real. Solo con PEY_MODE=both elige la app
+    (cabecera `x-abordo-mode`) y, sin cabecera, es demo: jamás se mueve dinero real sin pedirlo. Si la app pide un modo
+    que el servidor no ofrece se rechaza, para que nunca crea estar en demo mientras se cobra de verdad."""
+    from .errors import AppError, bad_request  # import tardío: errors no depende de config
+    req = str(requested or "").strip().lower() or None
+    if req not in (None, *MODES):
+        raise bad_request("Modo inválido. Usa demo o live.")
+    m = config.pey.mode
+    if m == "mock":
+        if req == "live":
+            raise AppError(409, "live_unavailable", "El modo de dinero real no está habilitado en este servidor.")
+        return "demo"
+    if m == "live":
+        if req == "demo":
+            raise AppError(409, "demo_unavailable", "Este servidor solo opera con dinero real.")
+        return "live"
+    return req or "demo"

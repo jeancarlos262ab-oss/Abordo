@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_tones.dart';
 
 /// Etiqueta pequeña sobre un campo.
 class AuthLabel extends StatelessWidget {
@@ -26,6 +27,8 @@ class AuthField extends StatefulWidget {
     this.digitsOnly = false,
     this.keyboardType,
     this.textCapitalization = TextCapitalization.none,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
     this.textInputAction = TextInputAction.next,
     this.autofillHints,
     this.onSubmitted,
@@ -40,6 +43,10 @@ class AuthField extends StatefulWidget {
   final bool digitsOnly;
   final TextInputType? keyboardType;
   final TextCapitalization textCapitalization;
+
+  /// Apágalos en campos donde importa cada letra (usuario): el teclado no debe "corregir" ni poner mayúsculas solo.
+  final bool autocorrect;
+  final bool enableSuggestions;
   final TextInputAction textInputAction;
   final Iterable<String>? autofillHints;
   final ValueChanged<String>? onSubmitted;
@@ -67,6 +74,8 @@ class _AuthFieldState extends State<AuthField> {
       onChanged: widget.onChanged,
       onFieldSubmitted: widget.onSubmitted,
       textCapitalization: widget.textCapitalization,
+      autocorrect: widget.obscure ? false : widget.autocorrect,
+      enableSuggestions: widget.obscure ? false : widget.enableSuggestions,
       textInputAction: widget.textInputAction,
       autofillHints: widget.autofillHints,
       keyboardType: widget.keyboardType ?? (widget.digitsOnly ? TextInputType.number : null),
@@ -80,7 +89,7 @@ class _AuthFieldState extends State<AuthField> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
         border: border(p.text.withOpacity(.3)),
         enabledBorder: border(p.text.withOpacity(.3)),
-        focusedBorder: border(AppColors.ink, 1.5),
+        focusedBorder: border(context.inkColor, 1.5),
         errorBorder: border(p.danger),
         focusedErrorBorder: border(p.danger, 1.5),
         errorStyle: text.bodySmall?.copyWith(color: p.danger),
@@ -111,10 +120,10 @@ class AuthPillButton extends StatelessWidget {
       height: 52,
       child: FilledButton(
         onPressed: loading ? null : onTap,
-        style: FilledButton.styleFrom(shape: const StadiumBorder(), backgroundColor: AppColors.ink, foregroundColor: Colors.white, disabledBackgroundColor: AppColors.ink.withOpacity(.4), disabledForegroundColor: Colors.white70),
+        style: FilledButton.styleFrom(shape: const StadiumBorder(), backgroundColor: context.buttonBg, foregroundColor: context.buttonFg, disabledBackgroundColor: context.buttonBg.withOpacity(.4), disabledForegroundColor: context.buttonFg.withOpacity(.7)),
         child: loading
-            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
-            : Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Colors.white)),
+            ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: context.buttonFg))
+            : Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: context.buttonFg)),
       ),
     );
   }

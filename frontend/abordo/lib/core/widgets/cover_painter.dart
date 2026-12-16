@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart' show PictureInfo;
 
+import '../state/dark_background.dart';
 import '../utils/cover_scene.dart';
 
 /// Capa que dibuja un [CoverPainter]: `back` va detrás del camión y `front` delante
@@ -71,7 +72,7 @@ class CoverPainter extends CustomPainter {
   void _paintBack(Canvas canvas, Size size, CoverScene sc, double s) {
     final w = size.width;
     final h = size.height;
-    final roadTop = h * .86;
+    final roadTop = h * roadFrac;
 
     _sky(canvas, size, sc);
     _stars(canvas, size, sc, s);
@@ -82,9 +83,9 @@ class CoverPainter extends CustomPainter {
     _festivalSky(canvas, size, sc, s);
 
     // Ciudad: capa lejana (con la masa base que oculta el sol al ponerse) y capa cercana.
-    canvas.drawRect(Rect.fromLTRB(0, h * CoverScene.horizon, w, roadTop), Paint()..color = sc.far);
-    _skyline(canvas, size, sc, s, near: false);
-    final roofs = _skyline(canvas, size, sc, s, near: true);
+    canvas.drawRect(Rect.fromLTRB(0, h * CoverScene.horizon, w, roadTop), Paint()..color = sc.skyBottom); // tapa el sol bajo el horizonte
+    _farSkyline(canvas, size, sc, s);
+    final roofs = _skyline(canvas, size, sc, s);
 
     _ground(canvas, size, sc, s);
     _festivalBack(canvas, size, sc, s, roofs);
@@ -94,7 +95,7 @@ class CoverPainter extends CustomPainter {
     final rect = Offset.zero & size;
     canvas.drawRect(
       rect,
-      Paint()..shader = ui.Gradient.linear(Offset.zero, Offset(0, size.height * CoverScene.horizon), [sc.skyTop, sc.skyBottom]),
+      Paint()..shader = ui.Gradient.linear(Offset.zero, Offset(0, size.height * CoverScene.horizon), [sc.skyTop, sc.skyMid, sc.skyBottom], const [0.0, .55, 1.0]),
     );
     // Velo muy suave arriba: el texto blanco de la cabecera se lee igual de día que de noche.
     canvas.drawRect(
@@ -193,127 +194,311 @@ class CoverPainter extends CustomPainter {
     }
   }
 
+  /// Nubes del modo oscuro: pasa el SVG a escala de grises y lo multiplica por el color de la hora,
+  /// así ninguna nube conserva un tinte rosa aunque el dibujo original lo tenga.
+  ColorFilter _grayCloudFilter(Color c) {
+    final r = c.red / 255, g = c.green / 255, b = c.blue / 255;
+    return ColorFilter.matrix(<double>[
+      .2126 * r, .7152 * r, .0722 * r, 0, 0,
+      .2126 * g, .7152 * g, .0722 * g, 0, 0,
+      .2126 * b, .7152 * b, .0722 * b, 0, 0,
+      0, 0, 0, 1, 0,
+    ]);
+  }
+
+  /// Nubes SVG de muchos tamaños: de grandes y cercanas (arriba, rápidas) a diminutas y lejanas (pegadas
+  /// al horizonte, lentas y veladas por la bruma, como la ciudad del fondo). Todos los periodos dividen
+  /// [loopSeconds], así que el ciclo no da saltos.
   void _clouds(Canvas canvas, Size size, CoverScene sc, double s) {
     if (sc.cloud.opacity <= .02) return;
     final w = size.width;
     final h = size.height;
-    const periods = [120.0, 150.0, 200.0, 300.0, 100.0, 120.0, 150.0, 200.0];
-    const ys = [.2, .12, .3, .08, .22, .16, .05, .26];
-    // Nublado: hasta 8 nubes y más grandes; despejado: las 4 de siempre.
-    final count = 4 + (sc.cloudiness * 4).round();
+    // Escala de cada nube (1 = tamaño de siempre). Cuanto más chica, más lejos: más abajo y más lenta.
+    const scales = [1.3, 1.0, .85, .7, .55, .45, .38, .3, .24, .2, .16, .13, .1, .08, .14, .2];
+    const types = [0, 1, 2, 1, 2, 0, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1];
+    // Nublado: más nubes y las grandes crecen; despejado: 11 de todos los tamaños.
+    final count = 11 + (sc.cloudiness * 5).round();
     final grow = 1 + .45 * sc.cloudiness;
 
-    if (clouds.isNotEmpty) {
-      // Nubes SVG: el color de la escena las tiñe (blancas de día, rosadas al atardecer, tenues de noche).
-      const types = [0, 1, 2, 1, 2, 0, 1, 0];
-      final tint = Paint()
-        ..colorFilter = ColorFilter.mode(sc.cloud.withOpacity(1), BlendMode.modulate)
-        ..color = Colors.white.withOpacity((sc.cloud.opacity * 1.8).clamp(0.0, 1.0).toDouble());
-      for (var i = 0; i < count; i++) {
+    for (var i = count - 1; i >= 0; i--) { // las lejanas primero, las grandes quedan delante
+      final sz = scales[i];
+      final far = sz < .3;
+      final haze = far ? (1 - sz / .3) * .45 : 0.0; // las más lejanas se funden con el cielo del horizonte
+      final mixed = Color.lerp(sc.cloud.withOpacity(1), sc.skyBottom, haze)!;
+      final color = darkBackground.value ? grayCool(mixed, 1) : mixed; // modo oscuro: nubes grises
+      final alpha = (sc.cloud.opacity * 1.8).clamp(0.0, 1.0).toDouble() * (far ? .85 : 1);
+      final period = sz > .8 ? (i.isEven ? 120.0 : 150.0) : sz > .5 ? 200.0 : sz > .25 ? 300.0 : 600.0;
+      final cw = 140 * h / 300 * sz * (sz > .5 ? grow : 1 + .2 * sc.cloudiness);
+      final q = (s / period + _h(i, 7)) % 1.0;
+      final x = -cw + q * (w + 2 * cw);
+      // Grandes arriba; chicas cerca del horizonte (con un poco de desorden para que no formen fila).
+      final y = h * (.05 + (1 - sz / 1.3) * .5 + .04 * _h(i, 8));
+
+      if (clouds.isNotEmpty) {
         final pic = clouds[types[i] % clouds.length];
-        final k = h / 300 * (i.isEven ? 1.0 : .8) * grow;
-        final cw = 140 * k;
         final ch = cw * pic.size.height / pic.size.width;
-        final q = (s / periods[i] + _h(i, 7)) % 1.0;
-        final x = -cw + q * (w + 2 * cw);
-        final y = h * ys[i];
+        final tint = Paint()
+          ..colorFilter = darkBackground.value ? _grayCloudFilter(color) : ColorFilter.mode(color, BlendMode.modulate)
+          ..color = Colors.white.withOpacity(alpha);
         canvas.saveLayer(Rect.fromLTWH(x, y, cw, ch), tint);
         canvas.translate(x, y);
         canvas.scale(cw / pic.size.width);
         canvas.drawPicture(pic.picture);
         canvas.restore();
+      } else {
+        // Sin SVG cargados: nube sencilla dibujada en código.
+        final paint = Paint()..color = color.withOpacity(alpha);
+        final k = cw / 90;
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, cw, 18 * k), Radius.circular(9 * k)), paint);
+        canvas.drawCircle(Offset(x + 34 * k, y + 4 * k), 15 * k, paint);
+        canvas.drawCircle(Offset(x + 58 * k, y + 6 * k), 11 * k, paint);
       }
-      return;
-    }
-
-    final paint = Paint()..color = sc.cloud;
-    for (var i = 0; i < count; i++) {
-      final k = h / 300 * (i.isEven ? 1.0 : .8) * grow;
-      final cw = 90 * k;
-      final q = (s / periods[i] + _h(i, 7)) % 1.0;
-      final x = -cw + q * (w + 2 * cw);
-      final y = h * ys[i];
-      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, cw, 18 * k), Radius.circular(9 * k)), paint);
-      canvas.drawCircle(Offset(x + 34 * k, y + 4 * k), 15 * k, paint);
-      canvas.drawCircle(Offset(x + 58 * k, y + 6 * k), 11 * k, paint);
     }
   }
 
-  /// Dibuja una capa de edificios y devuelve los techos de la cercana (para las luces de fiesta).
-  /// Todo (anchos, ventanas, separaciones) escala con el alto de la portada para que la ciudad
-  /// conserve su proporción real en cualquier tamaño, y solo se dibuja lo que queda a la vista.
-  List<Rect> _skyline(Canvas canvas, Size size, CoverScene sc, double s, {required bool near}) {
-    final w = size.width;
-    final h = size.height;
-    final k = (h / 300).clamp(.4, 1.4).toDouble();
-    final roadTop = h * .86;
-    final baseY = near ? roadTop : roadTop - 6 * k;
-    final minH = near ? h * .1 : h * .18;
-    final maxH = near ? h * .3 : h * .42;
-    final rnd = _Rng(near ? 11 : 3);
-    final body = Paint()..color = near ? sc.near : sc.far;
-    final glass = Paint()..color = Colors.white.withOpacity(.2 * (1 - sc.night));
-    final roofs = <Rect>[];
+  /// Filtro de color de TODA la ciudad (edificios del fondo, casas, árboles y postes) para que combine con la
+  /// interfaz: rosa en el modo claro y blanquecino en el modo oscuro. De noche se atenúa para que siga oscura.
+  Color _city(CoverScene sc, Color c, [double strength = 1]) {
+    final tint = darkBackground.value ? const Color(0xFFEDEBEC) : const Color(0xFFF7B5CD);
+    final a = (.28 * (1 - .55 * sc.night) * strength).clamp(0.0, 1.0).toDouble();
+    return Color.lerp(c, tint, a)!;
+  }
 
-    var x = -10.0 * k;
-    while (x < w) {
-      final bw = (28 + rnd.next() * 38) * k;
-      final bh = minH + rnd.next() * (maxH - minH);
-      final extra = rnd.next();
-      final top = baseY - bh;
-      final visible = x + bw > 0; // lo que queda fuera de la pantalla no se dibuja
-      if (visible) canvas.drawRect(Rect.fromLTWH(x, top, bw, bh), body);
-      if (near) {
-        if (visible) {
-          roofs.add(Rect.fromLTWH(x, top, bw, bh));
-          if (extra > .7) canvas.drawRect(Rect.fromLTWH(x + bw * .2, top - 8 * k, bw * .6, 8 * k), body); // remate escalonado
-        }
-        for (var wy = top + 10 * k; wy < baseY - 12 * k; wy += 14 * k) {
-          for (var wx = x + 6 * k; wx < x + bw - 8 * k; wx += 11 * k) {
-            final base = rnd.next();
-            final thr = rnd.next();
-            if (!visible || wx + 5 * k < 0 || wx > w) continue;
-            final win = Rect.fromLTWH(wx, wy, 5 * k, 7 * k);
-            if (base > .45) canvas.drawRect(win, glass);
-            // Cada ventana se enciende en su propio momento, así el anochecer es gradual.
-            final on = ((sc.lit * .7 - thr) * 6).clamp(0.0, 1.0).toDouble();
-            if (on > 0) canvas.drawRect(win, Paint()..color = _warm.withOpacity(on * .95));
-          }
-        }
-      } else if (extra > .82 && visible) {
-        // Antena con luz roja intermitente de noche.
-        canvas.drawRect(Rect.fromLTWH(x + bw * .5, top - 12 * k, 1.6 * k, 12 * k), body);
-        final blink = .5 + .5 * math.sin(2 * math.pi * s / 2);
-        canvas.drawCircle(
-          Offset(x + bw * .5 + .8 * k, top - 12 * k),
-          2 * k,
-          Paint()..color = const Color(0xFFFF5A7A).withOpacity(sc.night * (.35 + .65 * blink)),
-        );
-      }
-      x += bw + 3 * k;
+  // ───────────────────────────── la ciudad (composición fija) ─────────────────────────────
+  //
+  // Casas, edificios del fondo, Ángel, cúpula y farolas siguen la ilustración de referencia, medida
+  // sobre 719 × 386. Las posiciones horizontales se reparten por el ancho real de la portada y las
+  // alturas por su alto, así que se ve igual en cualquier pantalla. Las nubes (SVG), los árboles y
+  // el bus (PNG) NO se dibujan aquí: son los assets del proyecto.
+
+  static const _refW = 719.0;
+  static const _refH = 386.0;
+
+  /// Línea del suelo (fracción del alto): ahí se apoyan casas, árboles, farolas y el bus.
+  static const roadFrac = 375 / 386;
+
+  /// Cuánto pesa el amanecer/atardecer (0 de día pleno y de noche cerrada, 1 a media transición).
+  double _twilight(CoverScene sc) => (4 * sc.night * (1 - sc.night)).clamp(0.0, 1.0).toDouble();
+
+  /// Color de la ciudad del fondo según la hora y el clima: periwinkle de día, con el brillo del
+  /// horizonte al amanecer y al atardecer, azul oscuro de noche, y gris si hay nubes o lluvia.
+  Color _far(CoverScene sc, Color c) {
+    if (darkBackground.value) c = grayCool(c, .95); // modo oscuro: ciudad gris-blanca, sin rosa ni morado
+    final glow = Color.lerp(c, sc.skyBottom, .38 * _twilight(sc))!;
+    final grayT = (sc.cloudiness * .6 + sc.rain * .2).clamp(0.0, 1.0).toDouble();
+    final cloudy = Color.lerp(glow, sc.far, grayT)!;
+    // De noche la ciudad sigue al cielo: en modo oscuro, un poco más clara que el horizonte.
+    final nightC = darkBackground.value ? Color.lerp(sc.skyBottom, const Color(0xFFFFFFFF), .07)! : Color.lerp(const Color(0xFF252A55), sc.skyMid, .25)!;
+    return Color.lerp(cloudy, nightC, (.85 * sc.night).clamp(0.0, 1.0).toDouble())!;
+  }
+
+  /// Igual para las casas rosa: se calientan con el horizonte, se apagan con las nubes y la lluvia,
+  /// y de noche pasan a un morado oscuro.
+  Color _hue(CoverScene sc, Color c) {
+    if (darkBackground.value) c = Color.lerp(grayCool(c, 1), Colors.white, .08)!; // modo oscuro: casas gris claro
+    final glow = Color.lerp(c, sc.skyBottom, .22 * _twilight(sc))!;
+    final grayT = (sc.cloudiness * .55 + sc.rain * .2).clamp(0.0, 1.0).toDouble();
+    final cloudy = Color.lerp(glow, const Color(0xFF8C8390), grayT)!;
+    final nightH = darkBackground.value ? Color.lerp(sc.skyBottom, const Color(0xFFFFFFFF), .13)! : const Color(0xFF3A2C42);
+    return Color.lerp(cloudy, nightH, (.8 * sc.night).clamp(0.0, 1.0).toDouble())!;
+  }
+
+  /// Capa cercana: tres casas rosa (de dos pisos con ventanas cuadradas, de un piso con ventanas
+  /// pequeñas y colonial con arcos). Las ventanas se encienden al anochecer. Devuelve los aleros
+  /// (para las luces de fiesta).
+  List<Rect> _skyline(Canvas canvas, Size size, CoverScene sc, double s) {
+    final sx = size.width / _refW;
+    final sy = size.height / _refH;
+    final p = Paint();
+    // Las casas se agrandan por [g] alrededor del centro de cada una y apoyadas en el suelo.
+    const g = 1.0;
+    var ax = 0.0;
+    double X(double d) => (ax + (d - ax) * g) * sx;
+    double Y(double d) => (375 - (375 - d) * g) * sy;
+
+    void fill(double x0, double y0, double x1, double y1, Color c, {double r = 0}) {
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(X(x0), Y(y0), X(x1), Y(y1)), Radius.circular(r * sy * g)), p..color = _hue(sc, c));
     }
-    return roofs;
+
+    void win(double x0, double y0, double x1, double y1, Color day, int i, {bool arch = false}) {
+      final on = ((sc.lit * .7 - ((i * .37) % 1.0)) * 6).clamp(0.0, 1.0).toDouble();
+      final col = Color.lerp(_hue(sc, day), _warm, on * .95)!;
+      final rc = Rect.fromLTRB(X(x0), Y(y0), X(x1), Y(y1));
+      final rr = arch
+          ? RRect.fromRectAndCorners(rc, topLeft: Radius.circular(rc.width / 2), topRight: Radius.circular(rc.width / 2))
+          : RRect.fromRectAndRadius(rc, Radius.circular(2.5 * sy * g));
+      canvas.drawRRect(rr, p..color = col);
+    }
+
+    const wallPink = Color(0xFFEDBADB);
+    const wallDeep = Color(0xFFEE97C4);
+    const stripe = Color(0xFFE9A5CB);
+    const base = 375.0;
+
+    // Muro rosa de relleno entre la casa 1 y la 2 (casi todo queda detrás del árbol).
+    ax = 195;
+    fill(158, 300, 232, base, const Color(0xFFE8AFCF));
+
+    // ── Casa 1: dos pisos, cuatro ventanas cuadradas y dos altas abajo ──
+    ax = 106.5;
+    fill(55, 237, 158, base, wallPink);
+    fill(55, 237, 158, 241, const Color(0xFFEFA6CA));
+    fill(55, 317, 158, 323, stripe);
+    const upper = Color(0xFF5E6EA6);
+    win(78, 256, 98, 275, upper, 1);
+    win(115, 256, 136, 275, upper, 2);
+    win(78, 286, 98, 306, upper, 3);
+    win(115, 286, 136, 306, upper, 4);
+    const lower = Color(0xFF7E89C6);
+    win(79, 334, 102, 366, lower, 5);
+    win(111, 334, 136, 366, lower, 6);
+
+    // ── Casa 2: un piso largo con cuatro ventanas pequeñas arriba ──
+    ax = 297;
+    fill(228, 291, 366, base, const Color(0xFFEDB6D6));
+    fill(228, 291, 366, 296, const Color(0xFFF0A0C4));
+    fill(228, 334, 366, 339, stripe);
+    const small = Color(0xFF6470A4);
+    win(237, 303, 249, 317, small, 7);
+    win(262, 303, 275, 317, small, 8);
+    win(285, 303, 298, 317, small, 9);
+    win(310, 303, 323, 317, small, 10);
+    win(230, 349, 249, 370, small, 11);
+    win(265, 349, 280, 370, small, 12);
+
+    // ── Casa 3: colonial, rosa fuerte, con ventana y puerta en arco (la tapa casi toda el bus) ──
+    ax = 432.5;
+    fill(365, 270, 500, base, wallDeep);
+    fill(383, 262, 461, 270, const Color(0xFFEBA1C6));
+    fill(365, 270, 500, 277, const Color(0xFFE787B5));
+    fill(365, 330, 500, 336, const Color(0xFFF5B2D3));
+    fill(390, 290, 414, 325, const Color(0xFFFFC9E4), r: 12); // marco claro de la ventana
+    win(392, 292, 412, 323, const Color(0xFF4F5A92), 13, arch: true);
+    win(392, 346, 412, base, const Color(0xFF7080BC), 14, arch: true);
+
+    double roofX(double a, double d) => (a + (d - a) * g) * sx;
+    double roofY(double d) => (375 - (375 - d) * g) * sy;
+    return [
+      Rect.fromLTRB(roofX(106.5, 55), roofY(237), roofX(106.5, 158), roofY(237) + 3),
+      Rect.fromLTRB(roofX(297, 228), roofY(291), roofX(297, 366), roofY(291) + 3),
+      Rect.fromLTRB(roofX(432.5, 365), roofY(270), roofX(432.5, 500), roofY(270) + 3),
+    ];
+  }
+
+  /// Capa lejana: edificios, torre con antena, Ángel de la Independencia y una cúpula, en periwinkle
+  /// (se funden con el cielo). Una sola antena, con su luz roja de noche.
+  void _farSkyline(Canvas canvas, Size size, CoverScene sc, double s) {
+    final sx = size.width / _refW;
+    final sy = size.height / _refH;
+    final base = size.height * roadFrac;
+    final p = Paint();
+    double X(double d) => d * sx;
+    double Y(double d) => d * sy;
+
+    void block(double x0, double x1, double top, Color c) {
+      final rc = Rect.fromLTRB(X(x0), Y(top), X(x1), base);
+      canvas.drawRRect(RRect.fromRectAndCorners(rc, topLeft: Radius.circular(1.5 * sy), topRight: Radius.circular(1.5 * sy)), p..color = _far(sc, c));
+    }
+
+    const hazy = Color(0xFF9EA2E2);
+    block(384, 412, 250, hazy);
+    block(19, 62, 217, const Color(0xFF8B98E7));
+    block(72, 90, 227, const Color(0xFFA3ADE8));
+    block(101, 131, 207, const Color(0xFFA1ABE8));
+    block(159, 207, 214, const Color(0xFF96A3E7));
+    block(207, 220, 239, const Color(0xFF9AACEC));
+    block(348, 383, 215, const Color(0xFF99ABEB));
+    block(389, 433, 226, const Color(0xFF8598E7));
+    block(401, 427, 217, const Color(0xFF99AEEF));
+    block(645, 694, 224, const Color(0xFF919FE8));
+    block(451, 481, 167, const Color(0xFF8294E6)); // torre
+
+    // Antena de la torre (la única del horizonte) con su luz roja de noche.
+    final ax = X(468);
+    canvas.drawRect(Rect.fromLTRB(ax - X(1.5), Y(143.6), ax + X(1.5), Y(167) + 1), p..color = _far(sc, const Color(0xFF8097E5)));
+    final blink = .5 + .5 * math.sin(2 * math.pi * s / 2);
+    canvas.drawCircle(Offset(ax, Y(143.6)), 2.2 * sy, Paint()..color = const Color(0xFFFF5A7A).withOpacity(sc.night * (.35 + .65 * blink)));
+
+    // ── Ángel de la Independencia ──
+    final mon = _far(sc, const Color(0xFF9395DF));
+    final monBase = _far(sc, const Color(0xFFA096D6));
+    void col(double hw, double y0, double y1, Color c) =>
+        canvas.drawRect(Rect.fromLTRB(X(285 - hw), Y(y0), X(285 + hw), Y(y1)), p..color = c);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(Rect.fromLTRB(X(242), Y(280), X(328), base), topLeft: Radius.circular(8 * sy), topRight: Radius.circular(4 * sy)),
+      p..color = monBase,
+    );
+    col(33, 272, 281, monBase);
+    col(24, 266, 273, mon);
+    col(11, 254, 267, mon);
+    col(14.5, 248, 255, mon);
+    col(8, 206, 249, mon);
+    col(13, 196, 207, mon);
+    col(7.5, 189, 197, mon);
+    canvas.drawOval(Rect.fromLTRB(X(279), Y(170), X(291), Y(191)), p..color = mon);
+    canvas.drawCircle(Offset(X(285), Y(167)), 4 * sy, p..color = mon);
+    for (final m in [1.0, -1.0]) {
+      double wx(double d) => X(285 + (d - 285) * m);
+      final wing = Path()
+        ..moveTo(wx(285), Y(178))
+        ..lineTo(wx(264), Y(164))
+        ..lineTo(wx(266), Y(158))
+        ..lineTo(wx(274), Y(162))
+        ..lineTo(wx(278), Y(157))
+        ..lineTo(wx(285), Y(168))
+        ..close();
+      canvas.drawPath(wing, p..color = mon);
+    }
+
+    // ── Cúpula: dome, tambor con tres ventanas, cornisa y base con arcos ──
+    final domeC = _far(sc, const Color(0xFF7F8DD6));
+    canvas.drawRect(Rect.fromLTRB(X(620), Y(266), X(640), base), p..color = _far(sc, const Color(0xFF94A0EA)));
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(Rect.fromLTRB(X(492), Y(250), X(620), base), topLeft: Radius.circular(26 * sy)),
+      p..color = _far(sc, const Color(0xFF9A9CE6)),
+    );
+    canvas.drawRect(Rect.fromLTRB(X(517), Y(251), X(618), Y(254)), p..color = _far(sc, const Color(0xFF8E8FD8)));
+    canvas.drawRect(Rect.fromLTRB(X(517), Y(220), X(611), Y(252)), p..color = _far(sc, const Color(0xFF8390DF)));
+    canvas.drawRect(Rect.fromLTRB(X(530), Y(220), X(598), Y(252)), p..color = _far(sc, const Color(0xFF9F9CE3)));
+    for (final cx in [545.0, 564.0, 583.0]) {
+      final w = Rect.fromLTRB(X(cx - 5), Y(229), X(cx + 5), Y(252));
+      canvas.drawRRect(RRect.fromRectAndCorners(w, topLeft: Radius.circular(w.width / 2), topRight: Radius.circular(w.width / 2)), p..color = _far(sc, const Color(0xFF7387D0)));
+      final a = Rect.fromLTRB(X(cx - 6.5), Y(262), X(cx + 6.5), base);
+      canvas.drawRRect(RRect.fromRectAndCorners(a, topLeft: Radius.circular(a.width / 2), topRight: Radius.circular(a.width / 2)), p..color = _far(sc, const Color(0xFF7087CA)));
+    }
+    canvas.drawArc(Rect.fromLTRB(X(523), Y(192), X(604), Y(248)), math.pi, math.pi, true, p..color = domeC);
   }
 
   void _ground(Canvas canvas, Size size, CoverScene sc, double s) {
     final w = size.width;
     final h = size.height;
-    final k = (h / 300).clamp(.4, 1.4).toDouble();
-    final roadTop = h * .86;
-    canvas.drawRect(Rect.fromLTWH(0, roadTop - 2, w, h - roadTop + 2), Paint()..color = sc.ground);
-    canvas.drawRect(Rect.fromLTWH(0, roadTop + (h - roadTop) * .12, w, (h - roadTop) * .88), Paint()..color = sc.road);
+    final roadTop = h * roadFrac;
+    final sy = h / _refH;
+    final sx = w / _refW;
 
-    _vegetation(canvas, size, sc, s, k, roadTop);
+    // Banqueta: de la línea del suelo hasta abajo (la calle es el fondo de la pantalla).
+    canvas.drawRect(Rect.fromLTWH(0, roadTop, w, h - roadTop), Paint()..color = sc.ground);
 
-    // Farolas: el foco se enciende con la luz que baja (sin resplandor alrededor).
-    final pole = Paint()..color = Color.lerp(sc.near, Colors.black, .35)!;
-    final lampH = h * .2;
-    for (var x = 34.0 * k; x < w; x += 104 * k) {
-      final head = Offset(x, roadTop - lampH);
-      canvas.drawRect(Rect.fromLTWH(x - k, head.dy, 2 * k, lampH), pole);
-      canvas.drawCircle(head, 3 * k, pole);
-      final on = ((sc.lit - .1) / .5).clamp(0.0, 1.0).toDouble();
-      if (on > 0) canvas.drawCircle(head, 2.6 * k, Paint()..color = _warm.withOpacity(on));
+    _vegetation(canvas, size, sc, s, roadTop);
+
+    // Farolas: poste oscuro, farol crema que se enciende con la luz que baja.
+    final dark = sc.night * .35;
+    Color c(Color x) => Color.lerp(x, Colors.black, dark)!;
+    final p = Paint();
+    final on = ((sc.lit - .1) / .5).clamp(0.0, 1.0).toDouble();
+    for (final lx in const [42.0, 336.5, 700.0]) {
+      final cx = lx * sx;
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(cx - 6.5 * sy, roadTop - 9 * sy, cx + 6.5 * sy, roadTop), Radius.circular(2 * sy)), p..color = c(const Color(0xFF312E4D)));
+      canvas.drawRect(Rect.fromLTRB(cx - 1.8 * sy, roadTop - 64 * sy, cx + 1.8 * sy, roadTop - 8 * sy), p..color = c(const Color(0xFF393149)));
+      canvas.drawRect(Rect.fromLTRB(cx - 6.5 * sy, roadTop - 66 * sy, cx + 6.5 * sy, roadTop - 62 * sy), p..color = c(const Color(0xFF3E3457)));
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(Rect.fromLTRB(cx - 5.5 * sy, roadTop - 78 * sy, cx + 5.5 * sy, roadTop - 66 * sy)),
+        p..color = Color.lerp(const Color(0xFFFFF3D9), _warm, on)!,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(Rect.fromLTRB(cx - 8.5 * sy, roadTop - 86 * sy, cx + 8.5 * sy, roadTop - 77 * sy), topLeft: Radius.circular(6 * sy), topRight: Radius.circular(6 * sy), bottomLeft: Radius.circular(2 * sy), bottomRight: Radius.circular(2 * sy)),
+        p..color = c(const Color(0xFF3E3457)),
+      );
     }
   }
 
@@ -321,8 +506,8 @@ class CoverPainter extends CustomPainter {
   /// cálido al amanecer y atardecer). Así los PNG cambian solos con la hora del día.
   ColorFilter _treeFilter(CoverScene sc) {
     final dim = (.12 + .6 * sc.night).clamp(0.0, 1.0).toDouble();
-    final tint = Color.lerp(sc.skyBottom, sc.near, dim)!;
-    final amount = (.10 + .58 * sc.night).clamp(0.0, 1.0).toDouble();
+    final tint = _city(sc, Color.lerp(sc.skyBottom, sc.near, dim)!, 1.6);
+    final amount = (.10 + .58 * sc.night + .12 * (1 - sc.night)).clamp(0.0, 1.0).toDouble();
     return ColorFilter.mode(tint.withOpacity(amount), BlendMode.srcATop);
   }
 
@@ -343,40 +528,32 @@ class CoverPainter extends CustomPainter {
     return w;
   }
 
-  /// Árboles, pinos, palmeras y arbustos (PNG) a la orilla de la carretera, teñidos con la luz del
-  /// momento. Si los PNG aún no cargaron no se dibuja nada.
-  void _vegetation(Canvas canvas, Size size, CoverScene sc, double s, double k, double roadTop) {
+  /// Árboles y arbustos (PNG) en las posiciones de la ilustración de referencia (x y alto en 719 × 386),
+  /// teñidos con la luz del momento. Si los PNG aún no cargaron no se dibuja nada.
+  /// Orden de `plants`: árbol, pino, palmera, arbusto.
+  void _vegetation(Canvas canvas, Size size, CoverScene sc, double s, double roadTop) {
     if (plants.length < 4) return;
-    final w = size.width;
-    final h = size.height;
-    final rnd = _Rng(21);
+    final sx = size.width / _refW;
+    final sy = size.height / _refH;
     final paint = Paint()
       ..colorFilter = _treeFilter(sc)
       ..filterQuality = FilterQuality.medium;
 
-    var x = 10.0 * k;
-    var i = 0;
-    while (x < w + 20 * k) {
-      final kind = rnd.next();
-      rnd.next(); // se conserva la secuencia aleatoria de antes
-      final sz = rnd.next();
-      final sway = math.sin(2 * math.pi * (s / 6 + i * .23)) * 1.2 * k;
-      final base = Offset(x, roadTop + 1);
-
-      // Algunos árboles y pinos salen mucho más grandes: dan sensación de estar cerca.
-      final near = sz > .66 ? 1.7 : 1.0;
-      final double width;
-      if (kind < .38) {
-        width = _plant(canvas, plants[0], base, h * (.15 + .05 * sz) * near, sway * near, paint); // árbol
-      } else if (kind < .58) {
-        width = _plant(canvas, plants[1], base, h * (.18 + .06 * sz) * near, sway * near, paint); // pino
-      } else if (kind < .7) {
-        width = _plant(canvas, plants[2], base, h * (.36 + .10 * sz), sway, paint); // palmera: alta, de tronco delgado
-      } else {
-        width = _plant(canvas, plants[3], base, h * (.05 + .03 * sz), sway * .5, paint); // arbusto
-      }
-      i++;
-      x += math.max(width * .8, (30 + rnd.next() * 46) * k);
+    // (imagen, x centro, alto)
+    const items = <(int, double, double)>[
+      (0, 33, 118), // árbol grande, a la izquierda
+      (0, 200, 84),
+      (0, 293, 58),
+      (0, 507, 110), // detrás del bus
+      (0, 699, 120), // grande, a la derecha del bus
+      (3, 78, 20), // arbustos
+      (3, 165, 10),
+      (3, 359, 7),
+    ];
+    for (var i = 0; i < items.length; i++) {
+      final (img, x, hh) = items[i];
+      final sway = math.sin(2 * math.pi * (s / 6 + i * .23)) * 1.2 * sy * (img == 3 ? .5 : 1);
+      _plant(canvas, plants[img], Offset(x * sx, roadTop + 1), hh * sy, sway, paint);
     }
   }
 
@@ -396,7 +573,7 @@ class CoverPainter extends CustomPainter {
     if (!showBus) return null;
     final busW = (size.width * (compact ? .5 : .56) * busScale).clamp(60.0, 300.0).toDouble();
     final right = size.width - size.width * .04;
-    final bottom = size.height - size.height * (compact ? .06 : .07);
+    final bottom = size.height - size.height * (compact ? .004 : -.012);
     return Rect.fromLTRB(right - busW, bottom - busW * busAspect, right, bottom);
   }
 
@@ -427,7 +604,7 @@ class CoverPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = CoverScene.rainVeil.withOpacity(CoverScene.rainVeilOpacity(r)));
 
     // La calle ocupa de roadTop + 12 % hasta abajo (ver `_ground`): ahí caen las gotas.
-    final roadTop = h * .86;
+    final roadTop = h * roadFrac;
     final bandTop = roadTop + (h - roadTop) * .16;
     final bandH = math.max(h - bandTop - 3 * k, 1.0);
 
@@ -453,7 +630,7 @@ class CoverPainter extends CustomPainter {
       final overBus = busRect != null && landX >= busRect.left - 10 * k && landX <= busRect.right + 10 * k;
       // Sobre el bus: unas gotas se quedan en el techo y otras siguen hasta la calle de abajo.
       final onRoof = roof != null && landX >= roof.$1 && landX <= roof.$2 && _h(i, 14) < .55;
-      final landY = onRoof ? roof!.$3 : (overBus ? belowBus + _h(i, 13) * math.max(h - 3 * k - belowBus, 1.0) : bandTop + _h(i, 13) * bandH);
+      final landY = onRoof ? roof!.$3 : h - 1; // techo del bus, o la línea de la carretera (donde acaba la banqueta gris)
       final into = onRoof ? onTop : paths;
       if (q < fall) {
         // La cabeza de la gota baja del borde de arriba hasta tocar el suelo en (landX, landY).
@@ -465,7 +642,7 @@ class CoverPainter extends CustomPainter {
         // Salpicadura: un anillo aplanado (perspectiva del suelo) que se abre y unas gotitas que saltan.
         final t = (q - fall) / (1 - fall);
         final rx = (1.5 + 6.5 * t) * k;
-        final ry = rx * (onRoof ? .22 : .38); // en el techo, más aplanado
+        final ry = onRoof ? rx * .22 : .25 * k; // en el suelo, plana (una línea); en el techo como antes
         (t < .5 ? into.rings : into.ringsFading).addOval(Rect.fromCenter(center: Offset(landX, landY), width: rx * 2, height: ry * 2));
         if (t < .7) {
           final up = math.sin(math.pi * t / .7) * 6 * k;
@@ -553,8 +730,6 @@ class CoverPainter extends CustomPainter {
             _fireworks(canvas, size, sc, s, const [Color(0xFF2FBF71), Colors.white, Color(0xFFE5383B)]);
           case Festival.reyes:
             _bethlehemStar(canvas, size, s);
-          case Festival.guadalupe:
-            _rays(canvas, size, s);
           default:
             break;
         }
@@ -568,7 +743,6 @@ class CoverPainter extends CustomPainter {
       _fade(canvas, size, weight, () {
         switch (f) {
           case Festival.navidad:
-            _roofLights(canvas, sc, roofs, s, const [Color(0xFFFF5A5F), Color(0xFFFFD166), Color(0xFF4CC38A), Color(0xFF7BDFF2), Colors.white]);
             _snowGround(canvas, size, sc);
           case Festival.reyes:
             _roofLights(canvas, sc, roofs, s, const [Color(0xFFFFD166), Color(0xFFFFF1B8)]);
@@ -719,22 +893,6 @@ class CoverPainter extends CustomPainter {
   }
 
   /// Rayos dorados que salen del horizonte.
-  void _rays(Canvas canvas, Size size, double s) {
-    final c = Offset(size.width * .55, size.height * CoverScene.horizon + size.height * .02);
-    final len = size.height * 1.1;
-    final sweep = math.sin(2 * math.pi * s / 20) * 3 * math.pi / 180;
-    final paint = Paint()..color = const Color(0xFFFFE08A).withOpacity(.16);
-    for (var k = -5; k <= 5; k++) {
-      final a = -math.pi / 2 + k * 12 * math.pi / 180 + sweep;
-      const hw = 2.2 * math.pi / 180;
-      final p = Path()
-        ..moveTo(c.dx, c.dy)
-        ..lineTo(c.dx + math.cos(a - hw) * len, c.dy + math.sin(a - hw) * len)
-        ..lineTo(c.dx + math.cos(a + hw) * len, c.dy + math.sin(a + hw) * len)
-        ..close();
-      canvas.drawPath(p, paint);
-    }
-  }
 
   // ───────────────────── objetos de fiesta en el suelo ─────────────────────
 
@@ -755,7 +913,7 @@ class CoverPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final k = (h / 300).clamp(.4, 1.4).toDouble();
-    final y = h * .86 + 2 * k;
+    final y = h * roadFrac + 2 * k;
     final rnd = _Rng(1000 + DateTime.now().year * 7 + f.index * 131);
     var x = (10 + rnd.next() * 30) * k;
     var i = 0;
@@ -952,7 +1110,7 @@ class CoverPainter extends CustomPainter {
     const periods = [10.0, 12.0, 15.0, 20.0];
     final h = size.height;
     final k = (h / 300).clamp(.5, 1.4).toDouble();
-    final roadTop = h * .86;
+    final roadTop = h * roadFrac;
     final bandTop = roadTop + (h - roadTop) * .16;
     final bandH = math.max(h - bandTop - 3 * k, 1.0);
     final busRect = _busRect(size);
@@ -967,7 +1125,7 @@ class CoverPainter extends CustomPainter {
       final x0 = _h(i, 1) * size.width;
       final overBus = busRect != null && x0 >= busRect.left - 10 * k && x0 <= busRect.right + 10 * k;
       final onRoof = roof != null && x0 >= roof.$1 && x0 <= roof.$2 && _h(i, 14) < .55;
-      final landY = onRoof ? roof!.$3 : (overBus ? belowBus + _h(i, 13) * math.max(h - 3 * k - belowBus, 1.0) : bandTop + _h(i, 13) * bandH);
+      final landY = onRoof ? roof!.$3 : h - 1; // techo del bus, o la línea de la carretera (donde acaba la banqueta gris)
       final fallQ = (q / settle).clamp(0.0, 1.0).toDouble();
       final x = x0 + math.sin(2 * math.pi * (fallQ * 3 + _h(i, 4))) * 8 * (1 - fallQ * .6); // el vaivén se calma al llegar
       final y = -6 + fallQ * (landY + 6);
@@ -983,7 +1141,7 @@ class CoverPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final k = (h / 300).clamp(.4, 1.4).toDouble();
-    final roadTop = h * .86;
+    final roadTop = h * roadFrac;
     final surface = roadTop + (h - roadTop) * .12; // donde empieza el asfalto
     // De noche la nieve no es blanca pura: toma el color del cielo.
     final snow = Color.lerp(Colors.white, sc.skyBottom, .1 + .4 * sc.night)!;
@@ -1016,8 +1174,10 @@ class CoverPainter extends CustomPainter {
     final k = (size.height / 300).clamp(.5, 1.4).toDouble();
     final snow = Color.lerp(Colors.white, sc.skyBottom, .1 + .4 * sc.night)!;
     final x1 = roof.$1;
-    final x2 = roof.$2;
-    final y = roof.$3;
+    // Se recorta un pedacito del lado derecho.
+    final x2 = roof.$2 - (roof.$2 - roof.$1) * .08;
+    // Más abajo que el techo calculado.
+    final y = roof.$3 + 6 * k;
     // Base: franja con extremos redondeados; encima, bultitos para que no quede plana.
     final cap = Path()..addRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x1, y - 2.2 * k, x2, y + 1.6 * k), Radius.circular(2 * k)));
     final n = math.max(((x2 - x1) / (14 * k)).floor(), 3);
@@ -1033,37 +1193,66 @@ class CoverPainter extends CustomPainter {
       ..strokeWidth = 1 * k);
   }
 
+  /// Dónde termina de caer la partícula [i] que sale en [x0]: la misma regla que la lluvia y la nieve.
+  /// En el techo del bus si cae sobre él (parte de ellas), en la calle de abajo del bus si pasa por
+  /// delante, y en cualquier otro lado en la calle.
+  double _landY(Size size, int i, double x0) {
+    final h = size.height;
+    final k = (h / 300).clamp(.5, 1.4).toDouble();
+    final roadTop = h * roadFrac;
+    final bandTop = roadTop + (h - roadTop) * .16;
+    final bandH = math.max(h - bandTop - 3 * k, 1.0);
+    final busRect = _busRect(size);
+    final roof = _busRoof(size);
+    final belowBus = busRect == null ? bandTop : math.max(bandTop, busRect.bottom + 4 * k);
+    final overBus = busRect != null && x0 >= busRect.left - 10 * k && x0 <= busRect.right + 10 * k;
+    final onRoof = roof != null && x0 >= roof.$1 && x0 <= roof.$2 && _h(i, 14) < .55;
+    return onRoof ? roof!.$3 : h - 1; // techo del bus, o la línea de la carretera
+  }
+
+  /// Ciclo de una partícula que cae y se posa: [fall] 0 … 1 mientras baja, [lie] 0 … 1 al irse
+  /// acostando sobre el suelo y [fade] 1 … 0 al apagarse suavemente ya en la calle (como los copos).
+  (double fall, double lie, double fade) _settleCycle(double q) {
+    const settle = .88; // parte del ciclo que cae; el resto está posada y se desvanece
+    final fall = (q / settle).clamp(0.0, 1.0).toDouble();
+    final lie = ((q - settle * .9) / (settle * .1)).clamp(0.0, 1.0).toDouble();
+    final f = q < settle ? 1.0 : 1 - (q - settle) / (1 - settle);
+    return (fall, lie, f * f * (3 - 2 * f)); // desvanecido suave
+  }
+
   void _confetti(Canvas canvas, Size size, double s, List<Color> colors) {
     const periods = [12.0, 15.0, 20.0, 24.0];
-    final roof = _busRoof(size);
     for (var i = 0; i < 40; i++) {
-      final period = periods[i % 4];
-      final q = (s / period + _h(i, 3)) % 1.0;
-      final x = _h(i, 1) * size.width + math.sin(2 * math.pi * (q * 2 + _h(i, 4))) * 12;
-      final y = -8 + q * (size.height + 16);
-      if (_landedOnBus(roof, i, x, y)) continue; // se posó en el techo del bus
+      final q = (s / periods[i % 4] + _h(i, 3)) % 1.0;
+      final (fall, lie, fade) = _settleCycle(q);
+      final x0 = _h(i, 1) * size.width;
+      final landY = _landY(size, i, x0);
+      final x = x0 + math.sin(2 * math.pi * (fall * 2 + _h(i, 4))) * 12 * (1 - fall * .6);
+      final y = -8 + fall * (landY + 8);
       canvas.save();
       canvas.translate(x, y);
-      canvas.rotate(2 * math.pi * (q * 2 + _h(i, 5)));
-      canvas.drawRect(const Rect.fromLTWH(-2.2, -4, 4.4, 8), Paint()..color = colors[i % colors.length].withOpacity(.9));
+      canvas.rotate(2 * math.pi * (fall * 2 + _h(i, 5)));
+      canvas.scale(1, 1 - .65 * lie); // al tocar el suelo se acuesta
+      canvas.drawRect(const Rect.fromLTWH(-2.2, -4, 4.4, 8), Paint()..color = colors[i % colors.length].withOpacity(.9 * fade));
       canvas.restore();
     }
   }
 
   void _petals(Canvas canvas, Size size, double s, List<Color> colors) {
     const periods = [15.0, 20.0, 24.0, 30.0];
-    final roof = _busRoof(size);
     for (var i = 0; i < 30; i++) {
-      final period = periods[i % 4];
-      final q = (s / period + _h(i, 3)) % 1.0;
+      final q = (s / periods[i % 4] + _h(i, 3)) % 1.0;
+      final (fall, lie, fade) = _settleCycle(q);
       final r = 3 + _h(i, 2) * 3;
-      final x = _h(i, 1) * size.width + math.sin(2 * math.pi * (q * 2 + _h(i, 4))) * 14;
-      final y = -8 + q * (size.height + 16);
-      if (_landedOnBus(roof, i, x, y)) continue; // se posó en el techo del bus
+      final x0 = _h(i, 1) * size.width;
+      final landY = _landY(size, i, x0);
+      final x = x0 + math.sin(2 * math.pi * (fall * 2 + _h(i, 4))) * 14 * (1 - fall * .6);
+      final y = -8 + fall * (landY + 8);
       canvas.save();
       canvas.translate(x, y);
-      canvas.rotate(2 * math.pi * (q + _h(i, 5)));
-      canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r * 1.1, height: r * 1.8), Paint()..color = colors[i % colors.length].withOpacity(.9));
+      canvas.rotate(2 * math.pi * (fall + _h(i, 5)));
+      canvas.scale(1, 1 - .6 * lie); // el pétalo se acuesta sobre la calle
+      canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: r * 1.1, height: r * 1.8), Paint()..color = colors[i % colors.length].withOpacity(.9 * fade));
       canvas.restore();
     }
   }

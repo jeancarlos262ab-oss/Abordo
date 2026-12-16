@@ -26,8 +26,8 @@ def test_registros_simultaneos_con_el_mismo_usuario_uno_gana(app):
 
 def test_turnos_simultaneos_un_chofer_no_abre_dos_y_una_unidad_no_tiene_dos_choferes(world):
     c = world.c
-    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "1234"}, world.otok)[1]
-    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "1234", "role": "driver"})[1]["token"]
+    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "483920"}, world.otok)[1]
+    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "483920", "role": "driver"})[1]["token"]
     with ThreadPoolExecutor(6) as ex:
         res = list(ex.map(lambda t: c.post("/api/driver/shift", {"unitId": world.unit["id"]}, t), [world.dtok, d2tok] * 3))
     assert sorted(r[0] for r in res) == [201] + [409] * 5
@@ -60,6 +60,7 @@ class FakePey:
 
     def __init__(self):
         self.paid, self.down, self.calls, self.amount = set(), False, [], 12.0
+        self.qr_error = None  # (http, type) para simular que pey rechaza crear cobros
 
     def __call__(self, method, url, headers, body, timeout):
         path = url.split("api.pey.mx")[1]
@@ -68,6 +69,8 @@ class FakePey:
             raise TimeoutError
         if path == "/transaction/api-key":
             return (200, b"{}") if headers["authorization"] == "Bearer pey_key_12345678" else (401, b"{}")
+        if method == "POST" and path == "/codi/qr" and self.qr_error:
+            return self.qr_error[0], json.dumps({"error": {"type": self.qr_error[1]}}).encode()
         if method == "POST" and path == "/codi/qr":
             return 201, json.dumps({"id": "q1", "qrString": "0002010102"}).encode()
         if method == "POST" and path == "/codi/pn":
@@ -209,12 +212,13 @@ def test_posicion_gps_mapa_publico_y_fuera_de_ruta(world):
 # --- límites y configuración -----------------------------------------------------------------------------------
 def test_limite_de_intentos_de_login_por_ip(make_app):
     ctx, c = make_app(rate_limits=True)
-    for _ in range(30):
-        assert c.post("/api/auth/login", {"login": "nadie", "secret": "xxxx", "role": "owner"})[0] == 401
-    res = c.raw("POST", "/api/auth/login", {"login": "nadie", "secret": "xxxx", "role": "owner"})
+    bad = lambda n: {"login": f"nadie{n}", "secret": "xxxx", "role": "owner"}  # noqa: E731  (usuarios distintos: aquí solo cuenta la IP)
+    for i in range(30):
+        assert c.post("/api/auth/login", bad(i))[0] == 401
+    res = c.raw("POST", "/api/auth/login", bad(99))
     assert res["statusCode"] == 429 and "retry-after" in res["headers"]
     c.ip = "9.9.9.9"  # otra IP no se ve afectada
-    assert c.post("/api/auth/login", {"login": "nadie", "secret": "xxxx", "role": "owner"})[0] == 401
+    assert c.post("/api/auth/login", bad(0))[0] == 401
     clock.advance(minutes=16)
     c.ip = "1.1.1.1"
     assert c.post("/api/auth/login", {"login": "nadie", "secret": "xxxx", "role": "owner"})[0] == 401  # la ventana se reinicia
@@ -240,3 +244,36 @@ def test_credenciales_de_pey_cifradas_y_atadas_al_duenio(world):
     assert vault.decrypt(raw["peyKeyEnc"], world.owner["id"]) == "pey_key_12345678"
     with pytest.raises(Exception):
         vault.decrypt(raw["peyKeyEnc"], world.owner["id"] + 1)  # copiado a otra cuenta: no se puede descifrar
+
+
+# --- comprobación de CoDi para la guía del dueño ---------------------------------------------------------------------------------
+
+def _codi_check(w, headers=None, token=None):
+    return w.c.post("/api/owner/codi-check", {}, token or w.otok, headers=headers)
+
+
+def test_codi_check_listo_prueba_un_qr_de_un_peso(live):
+    st, r = _codi_check(live)
+    assert st == 200 and r["status"] == "ready" and r["mode"] == "live"
+    probe = next(x for x in live.fake.calls if x[1] == "/codi/qr")
+    assert probe[2]["amount"] == 1.0 and probe[2]["expiration"] >= 360 and probe[3] == "Bearer pey_key_12345678"
+
+
+@pytest.mark.parametrize("http,typ,expected", [(400, "INVALID_STATE", "codi_not_enabled"), (400, "PEY_CONSISTENCY_ERROR", "no_bank_account"),
+                                               (401, None, "invalid_credentials"), (503, "SERVICE_UNAVAILABLE", "unknown"), (500, None, "unknown")])
+def test_codi_check_distingue_la_causa(live, http, typ, expected):
+    live.fake.qr_error = (http, typ)
+    st, r = _codi_check(live)
+    assert st == 200 and r["status"] == expected and r["message"]
+
+
+def test_codi_check_pey_caido_no_acusa_al_dueno(live):
+    live.fake.down = True
+    assert _codi_check(live)[1]["status"] == "unknown"
+
+
+def test_codi_check_solo_el_dueno_puede_y_un_servidor_solo_real_rechaza_demo(live):
+    st, r = _codi_check(live, headers={"x-abordo-mode": "demo"})
+    assert st == 409 and r["error"]["code"] == "demo_unavailable"  # PEY_MODE=live no ofrece demo
+    assert _codi_check(live, token=live.dtok)[0] == 403
+    assert not any(x[1] == "/codi/qr" for x in live.fake.calls)

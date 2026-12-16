@@ -2,6 +2,7 @@ import 'package:animated_background/animated_background.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/state/dark_background.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
@@ -33,28 +34,34 @@ class _RoleSelectPageState extends State<RoleSelectPage> with TickerProviderStat
     final text = Theme.of(context).textTheme;
     return Scaffold(
       backgroundColor: p.background,
-      body: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent),
-        child: Stack(
+      // AppBar normal del tema: pinta la barra de estado del color del fondo y pone los iconos claros u oscuros solo.
+      extendBodyBehindAppBar: true, // las burbujas llegan hasta arriba, por detrás de la barra
+      appBar: AppBar(backgroundColor: Colors.transparent),
+      body: Stack(
           children: [
             // Partículas rosa que flotan despacio detrás de todo (quietas con "Reducir movimiento").
             if (!reduceMotion(context))
               Positioned.fill(
-                child: AnimatedBackground(
-                  vsync: this,
-                  behaviour: RandomParticleBehaviour(
-                    options: const ParticleOptions(
-                      baseColor: AppColors.roseButton,
-                      spawnMinRadius: 2,
-                      spawnMaxRadius: 7,
-                      spawnMinSpeed: 6,
-                      spawnMaxSpeed: 18,
-                      minOpacity: .18,
-                      maxOpacity: .5,
-                      particleCount: 36,
+                // En modo oscuro el rosa se confundía con el fondo gris: las partículas van en el rosa negro del logo.
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: darkBackground,
+                  builder: (_, dark, __) => AnimatedBackground(
+                    key: ValueKey(dark),
+                    vsync: this,
+                    behaviour: RandomParticleBehaviour(
+                      options: ParticleOptions(
+                        baseColor: dark ? AppColors.gray : AppColors.roseButton,
+                        spawnMinRadius: 2,
+                        spawnMaxRadius: 7,
+                        spawnMinSpeed: 6,
+                        spawnMaxSpeed: 18,
+                        minOpacity: .18,
+                        maxOpacity: dark ? .3 : .5,
+                        particleCount: 36,
+                      ),
                     ),
+                    child: const SizedBox.expand(),
                   ),
-                  child: const SizedBox.expand(),
                 ),
               ),
             SafeArea(
@@ -74,7 +81,7 @@ class _RoleSelectPageState extends State<RoleSelectPage> with TickerProviderStat
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Center(child: Mascot(height: 230)),
+                              const Center(child: Mascot(height: 160)),
                               const SizedBox(height: 14),
                               Center(child: Logo(size: 30, color: AppColors.ink)),
                               const SizedBox(height: 8),
@@ -132,7 +139,6 @@ class _RoleSelectPageState extends State<RoleSelectPage> with TickerProviderStat
         ),
           ],
         ),
-      ),
     );
   }
 }

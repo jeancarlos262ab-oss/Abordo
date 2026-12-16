@@ -4,74 +4,87 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/money.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/bank_logo.dart';
+import '../../../core/widgets/dark_mode_row.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/labeled_field.dart';
+import '../../../core/widgets/page_scaffold.dart';
+import '../../../core/widgets/ajolote_pattern.dart';
+import '../../../core/widgets/settings_page.dart';
+import '../../../core/widgets/settings_row.dart';
 import '../../../core/widgets/submit_mixin.dart';
 import '../../auth/state/session_controller.dart';
-import '../../../core/utils/money.dart';
 import '../../auth/ui/logout_button.dart';
 import '../../auth/ui/profile_header.dart';
 import '../../owner/ui/owner_widgets.dart';
 import '../domain/passenger_models.dart';
 import '../state/passenger_providers.dart';
+import '../../../core/theme/app_tones.dart';
 
 const _banks = ['BBVA', 'Banorte', 'Santander', 'Banamex', 'HSBC', 'Scotiabank', 'Nu', 'Mercado Pago', 'Otro'];
 
-/// Cuenta del pasajero: perfil, el celular/banco que vincula para pagar con CoDi y la salida.
-/// Mismo estilo que los ajustes del dueño: secciones abiertas, campos con relleno suave y líneas finas.
+/// Cuenta del pasajero: una lista simple (perfil arriba y una fila por tema). La cuenta del banco
+/// que vincula para pagar con CoDi se ve en una línea y se edita en su propia pantalla.
 class PassengerAccountTab extends ConsumerWidget {
   const PassengerAccountTab({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(sessionProvider).valueOrNull?.user;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(Dimens.pagePadding, 0, Dimens.pagePadding, 32),
+    final async = ref.watch(passengerProfileProvider);
+    final profile = async.valueOrNull;
+
+    Widget accountRow() {
+      if (profile == null) {
+        if (async.hasError) {
+          return SettingsRow(icon: AppIcons.wifiSlash, title: 'No pudimos cargar tu cuenta', subtitle: 'Toca para reintentar', onTap: () => ref.invalidate(passengerProfileProvider));
+        }
+        return const SettingsRow(icon: AppIcons.bank, title: 'Cuenta para pagar', subtitle: 'Cargando…');
+      }
+      final account = profile.account;
+      return SettingsRow(
+        icon: AppIcons.bank,
+        title: 'Cuenta para pagar',
+        subtitle: account == null ? 'Vincula el celular de tu banco para pagar con CoDi' : '${account.bank} ${account.phoneHint}',
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const _AccountPage())),
+      );
+    }
+
+    return SettingsPage(
+      variant: AjoloteVariant.pasajero,
+      header: user == null
+          ? null
+          : ProfileHeader(
+              title: 'Cuenta',
+              name: user.name,
+              login: user.login,
+              roleLabel: 'Pasajero',
+              variant: AjoloteVariant.pasajero,
+            ),
       children: [
-        if (user != null) ...[
-          _Profile(
-            name: user.name,
-            login: user.login,
-            profile: ref.watch(passengerProfileProvider).valueOrNull,
-            history: ref.watch(paymentsProvider).valueOrNull,
-          ),
-          const SizedBox(height: 16),
-        ],
-        OwnerAsync<PassengerProfile>(
-          value: ref.watch(passengerProfileProvider),
-          onRetry: () => ref.invalidate(passengerProfileProvider),
-          data: (profile) => _AccountSection(profile: profile, key: ValueKey('${profile.account?.phone}${profile.account?.bank}')),
-        ),
-        const SizedBox(height: 24),
-        _LogoutRow(onTap: () => confirmLogout(context, ref)),
+        accountRow(),
+        const DarkModeRow(),
+        const LogoutRow(),
       ],
     );
   }
 }
 
-class _Profile extends StatelessWidget {
-  const _Profile({required this.name, required this.login, this.profile, this.history});
-  final String name;
-  final String login;
-  final PassengerProfile? profile;
-  final PaymentHistory? history;
+/// Pantalla de la cuenta vinculada: el banco y el celular de CoDi, o el formulario para vincularlos.
+class _AccountPage extends ConsumerWidget {
+  const _AccountPage();
 
   @override
-  Widget build(BuildContext context) {
-    final paid = history?.items.where((e) => e.status == ChargeStatus.paid).length;
-    return ProfileHeader(
-      name: name,
-      login: login,
-      roleLabel: 'Pasajero',
-      roleIcon: AppIcons.ticket,
-      stats: [
-        ProfileStat(history == null ? '—' : Money.format(history!.monthCents), 'Gastado este mes'),
-        ProfileStat(paid == null ? '—' : '$paid', paid == 1 ? 'Pasaje pagado' : 'Pasajes pagados'),
-        ProfileStat(profile == null ? '—' : (profile!.account?.bank ?? 'Sin vincular'), 'Banco'),
-      ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PageScaffold(
+      title: 'Cuenta para pagar',
+      child: OwnerAsync<PassengerProfile>(
+        value: ref.watch(passengerProfileProvider),
+        onRetry: () => ref.invalidate(passengerProfileProvider),
+        data: (profile) => _AccountSection(profile: profile, key: ValueKey('${profile.account?.phone}${profile.account?.bank}')),
+      ),
     );
   }
 }
@@ -154,21 +167,15 @@ class _AccountSectionState extends ConsumerState<_AccountSection> with SubmitMix
           label: tip,
           excludeSemantics: true,
           child: Material(
-            color: AppColors.ink,
+            color: context.buttonBg,
             shape: const CircleBorder(),
             clipBehavior: Clip.antiAlias,
-            child: InkWell(onTap: onTap, child: SizedBox(width: 42, height: 42, child: Icon(icon, size: 20, color: Colors.white))),
+            child: InkWell(onTap: onTap, child: SizedBox(width: 42, height: 42, child: Icon(icon, size: 20, color: context.buttonFg))),
           ),
         );
 
-    Widget outlined(Widget child) => Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Dimens.rXl),
-            border: Border.all(color: context.inkAt(.32), width: 1),
-          ),
-          child: child,
-        );
+    /// Ya está dentro de su propia pantalla: sin contorno ni caja.
+    Widget outlined(Widget child) => child;
 
     if (account != null && !_editing) {
       final last4 = account.phone.length >= 4 ? account.phone.substring(account.phone.length - 4) : '';
@@ -192,10 +199,10 @@ class _AccountSectionState extends ConsumerState<_AccountSection> with SubmitMix
                       children: [
                         Flexible(child: Text('Cuenta vinculada', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis)),
                         const SizedBox(width: 6),
-                        const Icon(AppIcons.checkCircle, size: 18, color: AppColors.success),
+                        Icon(AppIcons.checkCircle, size: 18, color: AppColors.success),
                       ],
                     ),
-                    Text('${account.bank} · ${account.phoneHint}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text('${account.bank} ${account.phoneHint}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
                     if (account.holder.isNotEmpty) Text(account.holder, style: text.bodySmall?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ],
                 ),
@@ -302,39 +309,6 @@ class _BankChip extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LogoutRow extends StatelessWidget {
-  const _LogoutRow({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Cerrar sesión',
-      excludeSemantics: true,
-      child: Material(
-        color: Colors.transparent, // sin fondo
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(AppIcons.signOut, size: 22, color: AppColors.ink),
-                const SizedBox(width: 12),
-                Text('Cerrar sesión', style: Theme.of(context).textTheme.labelLarge?.copyWith(color: AppColors.ink, fontSize: 15)),
-              ],
             ),
           ),
         ),

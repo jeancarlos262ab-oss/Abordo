@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
-import '../../../core/services/qr_pdf.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_tones.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/route_info.dart';
 import '../../../core/utils/validators.dart';
@@ -17,9 +16,10 @@ import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'assign_widgets.dart';
-import 'live_board.dart';
+import 'live_labels.dart';
 import 'owner_widgets.dart';
 import 'route_access.dart';
+import 'shift_details.dart';
 import 'unit_location_page.dart';
 import 'unit_qr_page.dart';
 
@@ -37,54 +37,104 @@ class UnitsTab extends ConsumerWidget {
     // En vivo: qué unidades ya llevan chofer manejando y cobrando (se actualiza solo cada pocos segundos).
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
     final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
+    final routesAsync = ref.watch(ownerRoutesProvider);
+    final routes = routesAsync.valueOrNull ?? const <RouteInfo>[];
     final filter = ref.watch(unitsFilterProvider);
+    final paged = ref.watch(unitsProvider);
+    final state = paged.valueOrNull;
     bool busy(OwnerUnit u) => u.active && live.byUnit(u.id) != null;
     bool free(OwnerUnit u) => u.active && live.byUnit(u.id) == null;
+    // Las cifras salen del servidor (toda la lista), no solo de las páginas ya cargadas.
+    final total = state?.total ?? 0;
+    final on = state?.activeCount ?? 0;
+    final running = live.shifts.length.clamp(0, on).toInt();
+    final off = (total - on).clamp(0, total).toInt();
     return OwnerList<OwnerUnit>(
-        filterBar: (ctx, all) => OwnerFilterChips(
-          selected: filter,
-          onSelected: (f) => ref.read(unitsFilterProvider.notifier).state = f,
-          total: all.length,
-          busy: all.where(busy).length,
-          free: all.where(free).length,
-        ),
-        keep: (u) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(u) : free(u)),
-        filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ninguna unidad va en ruta ahora.' : 'No hay unidades libres ahora.',
-        value: ref.watch(unitsProvider),
-        onRefresh: () async => ref.invalidate(unitsProvider),
-        emptyIcon: AppIcons.busOutlined,
-        emptyMessage: 'Aún no tienes unidades. Agrega la primera para generar su código QR.',
-        addLabel: 'Agregar unidad',
-        onAdd: () => _openForm(context),
-        header: (ctx, items) {
-          final on = items.where((u) => u.active).length;
-          final off = items.length - on;
-          final running = items.where((u) => u.active && live.byUnit(u.id) != null).length;
-          final free = on - running;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OwnerListHeader(
-                title: '${items.length} ${items.length == 1 ? 'unidad' : 'unidades'}',
-                subtitle: [
-                  running == 0 ? 'Ninguna en ruta' : (running == 1 ? '1 en ruta ahora' : '$running en ruta ahora'),
-                  if (free > 0) '$free ${free == 1 ? 'libre' : 'libres'}',
-                  if (off > 0) '$off ${off == 1 ? 'apagada' : 'apagadas'}',
-                ].join(' · '),
+      boxed: false,
+      hasMore: state?.hasMore ?? false,
+      loadingMore: state?.loadingMore ?? false,
+      loadMoreFailed: state?.loadMoreFailed ?? false,
+      onLoadMore: () => ref.read(unitsProvider.notifier).loadMore(),
+      filterBar: (ctx, all) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OwnerFilterChips(
+            selected: filter,
+            onSelected: (f) => ref.read(unitsFilterProvider.notifier).state = f,
+            total: total,
+            busy: running,
+            free: on - running,
+          ),
+          if (off > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 10, left: 2),
+              child: Text(
+                off == 1 ? '1 unidad apagada: no está cobrando.' : '$off unidades apagadas: no están cobrando.',
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(color: ctx.palette.muted),
               ),
-              const SizedBox(height: 12),
-              const AssignmentModeCard(),
-              const SizedBox(height: 12),
-              const _RoutesBlock(),
-            ],
-          );
-        },
-        itemBuilder: (ctx, u) => _UnitCard(unit: u, shift: live.byUnit(u.id), ownerAssigns: ownerAssigns),
-      );
+            ),
+        ],
+      ),
+      keep: (u) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(u) : free(u)),
+      filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ninguna unidad va en ruta ahora.' : 'No hay unidades libres ahora.',
+      value: paged.whenData((s) => s.items),
+      onRefresh: () async {
+        ref.invalidate(unitsProvider);
+        await ref.read(unitsProvider.future);
+      },
+      emptyIcon: AppIcons.busOutlined,
+      emptyMessage: 'Aún no tienes unidades. Agrega la primera para generar su código QR.',
+      addLabel: 'Agregar unidad',
+      onAdd: () => _openForm(context),
+      header: (ctx, items) {
+        final loaded = routesAsync.hasValue;
+        final n = routes.length;
+        final summary = [
+          if (loaded) (n == 0 ? 'Aún no trazas ninguna ruta' : '$n ${n == 1 ? 'ruta' : 'rutas'}'),
+          ownerAssigns ? 'Tú asignas la unidad' : 'El chofer escoge la unidad',
+        ].join(', ');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 6),
+            // Lo que se configura una vez (rutas y quién escoge la unidad) va cerrado en una sola fila:
+            // lo primero que se ve al entrar son las unidades. Si aún no hay rutas, se abre solo.
+            SetupPanel(
+              icon: AppIcons.path,
+              title: 'Rutas y asignación',
+              summary: summary,
+              openByDefault: loaded && n == 0,
+              child: const _SetupContent(),
+            ),
+          ],
+        );
+      },
+      itemBuilder: (ctx, u) => _UnitCard(unit: u, shift: live.byUnit(u.id), ownerAssigns: ownerAssigns),
+    );
   }
 }
 
-/// Las rutas del dueño en el mapa: cada una con su inicio, paradas y fin. Aquí se crean y se editan.
+/// Lo que hay dentro del bloque "Rutas y asignación": las rutas del dueño y quién escoge la unidad.
+class _SetupContent extends StatelessWidget {
+  const _SetupContent();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _RoutesBlock(),
+        const SizedBox(height: 14),
+        Container(height: .8, color: context.hairline),
+        const SizedBox(height: 14),
+        const AssignmentModeCard(bare: true),
+      ],
+    );
+  }
+}
+
+/// Las rutas del dueño en una lista horizontal de fichas: cada una con su inicio, paradas y fin.
+/// Aquí se crean y se editan.
 class _RoutesBlock extends ConsumerWidget {
   const _RoutesBlock();
 
@@ -96,52 +146,93 @@ class _RoutesBlock extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
-    final muted = context.palette.muted;
     final routes = ref.watch(ownerRoutesProvider).valueOrNull ?? const <RouteInfo>[];
-    return AppCard(
-      shadow: false,
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Mis rutas', style: text.titleMedium),
-          const SizedBox(height: 2),
-          Text(
-            routes.isEmpty ? 'Marca en el mapa el inicio, las paradas y el fin de tu ruta. Así los pasajeros la ven.' : 'Toca una para ver o cambiar sus paradas.',
-            style: text.bodySmall?.copyWith(color: muted),
-          ),
-          for (final r in routes)
-            InkWell(
-              onTap: () => _edit(context, ref, r),
-              borderRadius: BorderRadius.circular(Dimens.rMd),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Row(
-                  children: [
-                    Icon(AppIcons.path, size: 18, color: muted),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(r.name, style: text.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    Text(
-                      '${r.stops.length} ${r.stops.length == 1 ? 'punto' : 'puntos'} · ${r.units} ${r.units == 1 ? 'unidad' : 'unidades'}',
-                      style: text.bodySmall?.copyWith(color: muted),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(AppIcons.caretRight, size: 18, color: muted),
-                  ],
-                ),
+    final onInk = context.inkColor;
+    final onInkSoft = context.inkAt(.7);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text('Mis rutas', style: text.titleSmall?.copyWith(color: onInk)),
+            if (routes.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                decoration: BoxDecoration(color: context.inkAt(.1), borderRadius: BorderRadius.circular(99)),
+                child: Text('${routes.length}', style: text.labelMedium?.copyWith(color: onInk)),
               ),
+            ],
+            const Spacer(),
+            PillButton(label: 'Nueva ruta', icon: AppIcons.plus, filled: true, dense: true, onPressed: () => _edit(context, ref)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (routes.isEmpty)
+          Text('Marca en el mapa el inicio, las paradas y el fin de tu ruta. Así los pasajeros la ven.', style: text.bodySmall?.copyWith(color: onInkSoft))
+        else ...[
+          Text('Toca una ruta para ver o cambiar sus paradas.', style: text.bodySmall?.copyWith(color: onInkSoft)),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 58,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: routes.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final r = routes[i];
+                final pts = '${r.stops.length} ${r.stops.length == 1 ? 'punto' : 'puntos'}';
+                final uds = '${r.units} ${r.units == 1 ? 'unidad' : 'unidades'}';
+                return Semantics(
+                  button: true,
+                  label: '${r.name}, $pts, $uds. Toca para ver o cambiar sus paradas.',
+                  excludeSemantics: true,
+                  child: Material(
+                    color: context.inkAt(.07),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Dimens.rMd), side: BorderSide(color: context.inkAt(.32), width: 1)),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _edit(context, ref, r),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 130, maxWidth: 200),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(r.name, style: text.titleSmall?.copyWith(color: onInk), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    const SizedBox(height: 2),
+                                    Text('$pts, $uds', style: text.bodySmall?.copyWith(color: onInkSoft), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(AppIcons.caretRight, size: 16, color: onInkSoft),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
-          const SizedBox(height: 8),
-          AppButton(label: 'Trazar ruta en el mapa', icon: AppIcons.mapPin, kind: ButtonKind.secondary, onPressed: () => _edit(context, ref)),
+          ),
         ],
-      ),
+      ],
     );
   }
 }
 
-/// Una unidad como fila abierta: el vehículo con su nombre y ruta, el QR con el número y el precio,
-/// y cuatro acciones rápidas (imprimir, ver QR, editar y ver su ubicación). Todo directo sobre el fondo.
-class _UnitCard extends StatefulWidget {
+/// Una unidad: nombre y estado arriba; ruta, pasaje y código debajo; si va en ruta, una franja oscura con el chofer
+/// y lo que lleva cobrado (al tocarla se abren los detalles del turno); y al pie las acciones con su nombre escrito.
+/// Si el dueño asigna, entre las dos va el chofer asignado.
+class _UnitCard extends StatelessWidget {
   const _UnitCard({required this.unit, this.shift, this.ownerAssigns = false});
   final OwnerUnit unit;
 
@@ -152,136 +243,119 @@ class _UnitCard extends StatefulWidget {
   final LiveShift? shift;
 
   @override
-  State<_UnitCard> createState() => _UnitCardState();
-}
-
-class _UnitCardState extends State<_UnitCard> {
-  bool _printing = false;
-
-  Future<void> _print() async {
-    setState(() => _printing = true);
-    try {
-      await QrPdf.printOrSave(widget.unit);
-    } catch (_) {
-      if (mounted) showMessage(context, 'No pudimos preparar el PDF. Intenta de nuevo.', error: true);
-    } finally {
-      if (mounted) setState(() => _printing = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final unit = widget.unit;
     final text = Theme.of(context).textTheme;
     final muted = context.palette.muted;
+    final s = shift;
+
+    final PillTone tone;
+    final String status;
+    if (!unit.active) {
+      tone = PillTone.off;
+      status = 'Apagada';
+    } else if (s == null) {
+      tone = PillTone.idle;
+      status = 'Libre';
+    } else if (s.offRoute) {
+      tone = PillTone.warn;
+      status = 'Fuera de ruta';
+    } else if (s.noSignal) {
+      tone = PillTone.warn;
+      status = 'Sin señal';
+    } else {
+      tone = PillTone.live;
+      status = 'En ruta';
+    }
+
     return Semantics(
       container: true,
-      label: '${unit.label}, ${unit.route}, pasaje de ${Money.spoken(unit.fareCents)}, ${!unit.active ? 'apagada' : (widget.shift == null ? 'libre' : 'en ruta con ${widget.shift!.driverName}, lleva ${Money.spoken(widget.shift!.amountCents)}')}',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 18),
+      label: '${unit.label}, ${unit.route}, pasaje de ${Money.spoken(unit.fareCents)}, ${!unit.active ? 'apagada' : (s == null ? 'libre' : 'en ruta con ${s.driverName}, lleva ${Money.spoken(s.amountCents)}')}',
+      child: OwnerCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 14, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      StateTag(label: !unit.active ? 'Apagada' : (widget.shift == null ? 'Libre' : liveTagForUnit(widget.shift)), on: unit.active && widget.shift != null),
-                      const SizedBox(height: 8),
-                      Text(unit.label, style: text.headlineSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Icon(AppIcons.path, size: 15, color: muted),
-                          const SizedBox(width: 6),
-                          Expanded(child: Text(unit.route, style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                        ],
-                      ),
-                      if (widget.shift != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Lleva ${Money.format(widget.shift!.amountCents)} · ${widget.shift!.count} ${widget.shift!.count == 1 ? 'pasajero' : 'pasajeros'}',
-                          style: text.labelLarge,
+                      Expanded(
+                        child: Text(
+                          unit.label,
+                          style: text.titleLarge?.copyWith(color: unit.active ? null : muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
+                      StatusPill(label: status, tone: tone),
                     ],
                   ),
-                ),
-                const SizedBox(width: 12),
-                // Acciones rápidas en la esquina superior derecha, junto al estado.
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  const SizedBox(height: 8),
+                  Row(
                     children: [
-                      QuickAction(compact: true, icon: AppIcons.printer, label: 'Imprimir', semanticLabel: 'Imprimir QR en PDF', primary: true, loading: _printing, onTap: _print),
-                      const SizedBox(width: 8),
-                      QuickAction(
-                        compact: true,
-                        icon: AppIcons.qr,
-                        label: 'Ver QR',
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit))),
-                      ),
-                      const SizedBox(width: 8),
-                      QuickAction(compact: true, icon: AppIcons.pencil, label: 'Editar', onTap: () => _openForm(context, unit: unit)),
-                      const SizedBox(width: 8),
-                      QuickAction(
-                        compact: true,
-                        icon: AppIcons.mapPin,
-                        label: 'Ubicación',
-                        semanticLabel: 'Ver dónde va ${unit.label} en el mapa',
-                        onTap: () => Navigator.of(context).push(UnitLocationPage.route(unit: unit)),
+                      Icon(AppIcons.path, size: 15, color: muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${unit.route}, pasaje ${Money.format(unit.fareCents)}',
+                          style: text.bodySmall?.copyWith(color: muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // El QR sí lleva fondo blanco: es lo que permite que la cámara lo lea.
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: const BoxDecoration(color: Colors.white), // cuadrado, sin esquinas redondeadas
-                  child: ExcludeSemantics(child: QrImageView(data: unit.qrContent, size: 84, backgroundColor: Colors.white, padding: EdgeInsets.zero)),
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 3),
+                  Row(
                     children: [
-                      Text('PASAJE', style: text.labelSmall?.copyWith(color: muted)),
-                      Text(Money.format(unit.fareCents), style: tabular(text.headlineMedium)),
-                      const SizedBox(height: 8),
-                      Text('NÚMERO DE LA UNIDAD', style: text.labelSmall?.copyWith(color: muted)),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(unit.spacedCode, style: tabular(text.titleLarge?.copyWith(fontSize: 20, letterSpacing: 2.5))),
-                      ),
+                      Icon(AppIcons.qr, size: 15, color: muted),
+                      const SizedBox(width: 6),
+                      Text('Código', style: text.bodySmall?.copyWith(color: muted)),
+                      const SizedBox(width: 6),
+                      Text(unit.spacedCode, style: tabular(text.bodySmall?.copyWith(color: context.inkColor, letterSpacing: 1.2, fontWeight: FontWeight.w700))),
                     ],
                   ),
-                ),
-              ],
-            ),
-            if (widget.ownerAssigns && unit.active) ...[
-              const SizedBox(height: 16),
-              AssignStrip(
-                label: 'CHOFER ASIGNADO',
-                icon: AppIcons.user,
-                value: unit.assignedDriver?.name ?? 'Sin chofer asignado',
-                assigned: unit.assignedDriver != null,
-                actionLabel: unit.assignedDriver == null ? 'Asignar chofer' : 'Cambiar chofer',
-                onAction: () => openAssignDriverSheet(context, unit),
+                ],
               ),
-            ],
-            const SizedBox(height: 4),
-            Text('Los pasajeros escanean el QR o escriben este número para pagar.', style: text.bodySmall?.copyWith(color: muted)),
+            ),
+            if (unit.active && s != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: LiveBand(
+                  avatarName: s.driverName,
+                  title: s.driverName,
+                  subtitle: s.lastPaidAt == null
+                      ? 'Sin cobros todavía'
+                      : '${s.count} ${s.count == 1 ? 'pasajero' : 'pasajeros'}, último ${liveAgo(s.lastPaidAt!).toLowerCase()}',
+                  amount: Money.format(s.amountCents),
+                  semanticLabel: 'Ver detalles del turno de ${s.driverName}. Lleva ${Money.spoken(s.amountCents)}.',
+                  onTap: () => openShiftDetails(context, s),
+                ),
+              ),
+            if (ownerAssigns && unit.active)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                child: AssignStrip(
+                  label: 'Chofer asignado',
+                  icon: AppIcons.user,
+                  value: unit.assignedDriver == null ? 'Sin chofer asignado' : 'Asignada a ${unit.assignedDriver!.name}',
+                  assigned: unit.assignedDriver != null,
+                  actionLabel: unit.assignedDriver == null ? 'Asignar' : 'Cambiar',
+                  onAction: () => openAssignDriverSheet(context, unit),
+                ),
+              ),
+            const SizedBox(height: 14),
+            CardActionBar(
+              actions: [
+                CardAction(label: 'Ubicación', icon: AppIcons.mapPin, onTap: () => Navigator.of(context).push(UnitLocationPage.route(unit: unit))),
+                CardAction(label: 'Código QR', icon: AppIcons.qr, onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UnitQrPage(unit: unit)))),
+                CardAction(label: 'Editar', icon: AppIcons.pencil, onTap: () => _openForm(context, unit: unit)),
+              ],
+            ),
           ],
         ),
       ),

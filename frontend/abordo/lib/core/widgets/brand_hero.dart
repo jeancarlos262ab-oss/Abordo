@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../state/dark_background.dart';
+
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../theme/app_icons.dart';
+import '../theme/app_tones.dart';
 
 /// Cabecera de marca: rosa pastel de Inter Miami con texto negro. Su contenido usa colores oscuros
 /// sobre rosa sin importar el tema del teléfono.
@@ -29,7 +32,10 @@ class BrandHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = AppTheme.light;
+    // Modo oscuro: la cabecera no pinta nada propio y usa el mismo negro y los mismos colores que el resto de la pantalla
+    // (antes salía en gris sobre un fondo negro: dos fondos distintos).
+    final ambientDark = Theme.of(context).brightness == Brightness.dark;
+    final dark = ambientDark ? Theme.of(context) : (darkBackground.value ? AppTheme.grayBackground : AppTheme.light);
     final radius = panel
         ? BorderRadius.circular(Dimens.rXl)
         : BorderRadius.zero;
@@ -41,7 +47,7 @@ class BrandHero extends StatelessWidget {
         child: ClipRRect(
           borderRadius: radius,
           child: DecoratedBox(
-            decoration: const BoxDecoration(color: AppColors.rose),
+            decoration: BoxDecoration(color: ambientDark && !panel ? Colors.transparent : AppColors.rose),
             child: Stack(
               children: [
                 SafeArea(
@@ -69,7 +75,10 @@ class BrandHero extends StatelessWidget {
 
 /// Barra superior para pantallas con hero: botón de regreso redondo, título y acciones.
 class HeroTopBar extends StatelessWidget {
-  const HeroTopBar({super.key, this.title, this.actions, this.showBack = true});
+  const HeroTopBar({super.key, this.title, this.actions, this.showBack = true, this.leading});
+
+  /// Widget de la esquina izquierda cuando no hay botón de regreso (p. ej. un menú).
+  final Widget? leading;
   final String? title;
   final List<Widget>? actions;
   final bool showBack;
@@ -90,10 +99,10 @@ class HeroTopBar extends StatelessWidget {
                 ? Align(alignment: Alignment.centerLeft, child: IconButton(
                     onPressed: () => Navigator.of(context).maybePop(),
                     tooltip: 'Regresar',
-                    style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(44)),
+                    style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: context.inkColor, fixedSize: const Size.square(44)),
                     icon: const Icon(AppIcons.back, size: 24),
                   ))
-                : null,
+                : (leading == null ? null : Align(alignment: Alignment.centerLeft, child: leading)),
           ),
           Expanded(
             child: title == null

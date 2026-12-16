@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_tones.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -78,7 +79,7 @@ class _ConfirmPageState extends ConsumerState<ConfirmPage> with SubmitMixin<Conf
       hero: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Confirma\ntu pasaje', style: text.headlineMedium?.copyWith(color: AppColors.ink)),
+          Text('Confirma\ntu pasaje', style: text.headlineMedium?.copyWith(color: context.inkColor)),
         ],
       ),
       child: AsyncValueView<UnitInfo>(
@@ -101,38 +102,18 @@ class _ConfirmPageState extends ConsumerState<ConfirmPage> with SubmitMixin<Conf
             label: '${u.label}, ${u.route}, pasaje de ${Money.spoken(u.fareCents)}',
             excludeSemantics: true,
             child: TicketCard(
-              strip: Row(
-                children: [
-                  Expanded(child: Text(u.label, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
-                  const SizedBox(width: 10),
-                  Text('CoDi', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-                ],
-              ),
-              top: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('TU UNIDAD', style: text.labelSmall?.copyWith(color: p.muted)),
-                        const SizedBox(height: 2),
-                        Text(u.label, style: text.titleLarge),
-                        Text(u.route, style: text.bodyMedium?.copyWith(color: p.muted)),
-                        if (u.payeeName != null) ...[
-                          const SizedBox(height: 6),
-                          Text('Cobra: ${u.payeeName}', style: text.bodySmall?.copyWith(color: p.muted)),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const BusImage(width: 110),
-                ],
+              strip: TicketStrip(label: u.label, trailing: 'CoDi'),
+              top: TicketUnitHeader(
+                kicker: 'TU UNIDAD',
+                label: u.label,
+                route: u.route,
+                note: u.payeeName == null ? null : 'Cobra: ${u.payeeName}',
+                trailing: const BusImage(width: 110),
               ),
               details: TicketInfoGrid(items: [
                 TicketInfo('UNIDAD N°', u.code, icon: AppIcons.hash),
                 TicketInfo('FECHA Y HORA', AppDates.dayTime(DateTime.now().toUtc().toIso8601String()), icon: AppIcons.calendar),
-                const TicketInfo('MÉTODO', 'CoDi · app de tu banco', icon: AppIcons.bank),
+                const TicketInfo('MÉTODO', 'CoDi desde la app de tu banco', icon: AppIcons.bank),
                 const TicketInfo('COBRO', 'Sin comisión, sin efectivo', icon: AppIcons.shield),
               ]),
               bottom: Row(

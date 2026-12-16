@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_tones.dart';
 import 'brand_hero.dart';
 
 /// Esqueleto de pantalla: contenido centrado con ancho máximo y relleno uniforme.
@@ -23,7 +24,11 @@ class PageScaffold extends StatelessWidget {
     this.showBack = true,
     this.overlap = true,
     this.cover = false,
+    this.leading,
   });
+
+  /// Con `hero`: widget de la esquina superior izquierda cuando no hay botón de regreso (p. ej. un menú).
+  final Widget? leading;
 
   final Widget child;
   final String? title;
@@ -43,7 +48,7 @@ class PageScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasHero = hero != null;
-    final showBar = hasHero && (title != null || actions != null || (showBack && Navigator.of(context).canPop()));
+    final showBar = hasHero && (title != null || actions != null || leading != null || (showBack && Navigator.of(context).canPop()));
 
     final lift = hasHero && overlap ? Dimens.heroOverlap : 0.0;
     Widget constrainedBody = Align(
@@ -71,7 +76,7 @@ class PageScaffold extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (showBar) HeroTopBar(title: title, actions: actions, showBack: showBack) else const SizedBox(height: 12),
+                    if (showBar) HeroTopBar(title: title, actions: actions, showBack: showBack, leading: leading) else const SizedBox(height: 12),
                     const SizedBox(height: 4),
                     hero!,
                   ],
@@ -94,13 +99,13 @@ class PageScaffold extends StatelessWidget {
                   ? IconButton(
                       tooltip: 'Regresar',
                       onPressed: () => Navigator.of(context).maybePop(),
-                      style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: Theme.of(context).colorScheme.onSurface),
+                      style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: context.inkColor),
                       icon: const Icon(AppIcons.back, size: 24),
                     )
                   : null,
             ),
       body: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: isDark && !hasHero ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark, // la cabecera es rosa claro: iconos oscuros
+        value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark, // fondo claro o cabecera rosa: iconos oscuros; fondo oscuro: claros
         child: SafeArea(top: !hasHero, bottom: false, child: scroll ? SingleChildScrollView(child: body) : body),
       ),
       bottomNavigationBar: bottomBar,

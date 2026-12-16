@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/ajolote_pattern.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_card.dart' show SectionLabel;
 import '../../../core/widgets/bus_image.dart';
 import '../../../core/widgets/fade_slide_in.dart';
 import '../../../core/network/api_exception.dart';
@@ -31,7 +33,7 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
     final ok = await confirm(
       context,
       title: '¿Empezar turno?',
-      message: '${unit.label} · ${unit.route}\nPasaje ${Money.format(unit.fareCents)}',
+      message: '${unit.label}\n${unit.route}\nPasaje ${Money.format(unit.fareCents)}',
       confirmLabel: 'Sí, empezar',
       icon: AppIcons.playCircle,
     );
@@ -62,8 +64,9 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
     final unit = a.unit;
     if (unit == null) {
       return const MessageView(
+        face: AjoloteVariant.chofer,
         icon: AppIcons.busOutlined,
-        message: 'Tu dueño todavía no te asigna una unidad. Cuando lo haga, aparecerá aquí para que empieces tu turno.',
+        message: 'Cuando te asigne una unidad, aparecerá aquí para que empieces tu turno.',
       );
     }
     return _AssignedUnit(unit: unit, busy: _busy, onStart: () => _start(unit));
@@ -77,15 +80,12 @@ class _UnitPickerState extends ConsumerState<UnitPicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('¿En qué unidad vas hoy?', style: text.headlineMedium),
-        const SizedBox(height: 6),
-        Text('Toca tu unidad para empezar el turno.', style: text.bodyLarge?.copyWith(color: p.muted)),
-        const SizedBox(height: 18),
+        const SectionLabel('Tus unidades'),
         AsyncValueView<List<ShiftUnit>>(
           value: units,
           onRetry: () => ref.invalidate(driverUnitsProvider),
           data: (list) => list.isEmpty
-              ? const MessageView(icon: AppIcons.busOutlined, message: 'Tu dueño todavía no registra unidades. Avísale para que las agregue.')
+              ? const MessageView(face: AjoloteVariant.chofer, icon: AppIcons.busOutlined, message: 'Tu dueño todavía no registra unidades. Avísale para que las agregue.')
               : Column(
                   children: [
                     for (var i = 0; i < list.length; i++)
@@ -119,87 +119,57 @@ class _AssignedUnit extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Tu unidad de hoy', style: text.headlineMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 6),
-        Text('Tu dueño te la asignó. Revisa los datos y empieza tu turno.', style: text.bodyLarge?.copyWith(color: p.muted), textAlign: TextAlign.center),
-        const SizedBox(height: 20),
         FadeSlideIn(
           child: Semantics(
             container: true,
             label: '${unit.label}, ruta ${unit.route}, pasaje ${Money.spoken(unit.fareCents)}.',
             excludeSemantics: true,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-              decoration: BoxDecoration(
-                color: p.card,
-                borderRadius: BorderRadius.circular(Dimens.rLg),
-                border: Border.all(color: p.text.withOpacity(dark ? .16 : .12), width: 1.2),
-              ),
-              child: Column(
+            child: TicketCard(
+              compact: true,
+              top: Row(
                 children: [
                   Container(
-                    width: 120,
-                    height: 96,
-                    padding: const EdgeInsets.all(10),
+                    width: 84,
+                    height: 72,
+                    padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: p.field, borderRadius: BorderRadius.circular(Dimens.rMd)),
                     child: const FittedBox(fit: BoxFit.contain, child: BusImage(width: 150)),
                   ),
-                  const SizedBox(height: 14),
-                  Text(unit.label, style: text.headlineSmall, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 16),
-                  Divider(height: 1, color: p.text.withOpacity(.12)),
-                  const SizedBox(height: 14),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: _Fact(icon: AppIcons.path, label: 'RUTA', value: unit.route)),
-                        VerticalDivider(width: 24, thickness: 1, color: p.text.withOpacity(.12)),
-                        Expanded(child: _Fact(icon: AppIcons.money, label: 'PASAJE', value: Money.format(unit.fareCents), tabularValue: true)),
+                        Text(unit.label, style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(AppIcons.path, size: 15, color: p.muted),
+                            const SizedBox(width: 5),
+                            Expanded(child: Text(unit.route, style: text.bodyMedium?.copyWith(color: p.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          ],
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
+              bottom: Row(
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('PASAJE', style: text.labelSmall?.copyWith(color: p.muted)),
+                      Text(Money.format(unit.fareCents), style: tabular(text.headlineSmall)),
+                    ],
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(child: AppButton(label: 'Empezar turno', icon: AppIcons.playCircle, loading: busy, onPressed: busy ? null : onStart)),
+                ],
+              ),
             ),
           ),
         ),
-        const SizedBox(height: 24),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 300),
-            child: AppButton(label: 'Empezar turno', icon: AppIcons.playCircle, loading: busy, onPressed: busy ? null : onStart),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Fact extends StatelessWidget {
-  const _Fact({required this.icon, required this.label, required this.value, this.tabularValue = false});
-  final IconData icon;
-  final String label;
-  final String value;
-  final bool tabularValue;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final muted = context.palette.muted;
-    final style = tabularValue ? tabular(text.titleLarge) : text.titleLarge;
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 14, color: muted),
-            const SizedBox(width: 5),
-            Text(label, style: text.labelSmall?.copyWith(color: muted)),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(value, style: style, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
       ],
     );
   }
@@ -212,7 +182,7 @@ class _UnitTicket extends StatelessWidget {
   final ShiftUnit unit;
   final VoidCallback onTap;
 
-  static const _stubW = 88.0;
+  static const _stubW = 92.0;
 
   @override
   Widget build(BuildContext context) {
@@ -240,7 +210,7 @@ class _UnitTicket extends StatelessWidget {
                 onTap();
               },
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 108),
+                constraints: const BoxConstraints(minHeight: 116),
                 child: IntrinsicHeight(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -277,9 +247,16 @@ class _UnitTicket extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              // Pasaje a la derecha, centrado a la altura entre la unidad y la ruta, sin fondo.
+                              // Pasaje a la derecha, con su etiqueta.
                               const SizedBox(width: 8),
-                              Text(Money.format(unit.fareCents), style: tabular(text.titleLarge)),
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text('PASAJE', style: text.labelSmall?.copyWith(color: p.muted)),
+                                  Text(Money.format(unit.fareCents), style: tabular(text.titleLarge)),
+                                ],
+                              ),
                             ],
                           ),
                         ),
@@ -297,11 +274,18 @@ class _UnitTicket extends StatelessWidget {
                               child: CustomPaint(painter: _VDashPainter(p.text.withOpacity(.25))),
                             ),
                             Center(
-                              child: Container(
-                                width: 56,
-                                height: 56,
-                                decoration: BoxDecoration(color: playBg, shape: BoxShape.circle),
-                                child: Icon(AppIcons.play, size: 28, color: playIcon),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(color: playBg, shape: BoxShape.circle),
+                                    child: Icon(AppIcons.play, size: 26, color: playIcon),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text('Empezar', style: text.labelSmall?.copyWith(fontWeight: FontWeight.w800)),
+                                ],
                               ),
                             ),
                           ],

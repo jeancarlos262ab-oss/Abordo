@@ -8,20 +8,20 @@ import 'package:printing/printing.dart';
 
 import '../../features/owner/domain/owner_models.dart';
 import '../utils/money.dart';
+import '../theme/app_fonts.dart';
 import '../widgets/logo.dart' show logoAsset, logoTint;
 
 /// Arma el PDF con el QR de una unidad (hoja carta, listo para imprimir y pegar) y abre el
 /// diálogo del sistema para imprimirlo, guardarlo o compartirlo.
 ///
 /// Mismo diseño que la app: toda la hoja en rosa Inter Miami, tarjetas blancas, tinta negra y
-/// tipografía Plus Jakarta Sans / Red Hat Display (si no hay internet usa la letra base del PDF).
+/// tipografía DM Sans / Nunito, incluidas en assets/fonts/ (funciona sin internet).
 ///
 /// Requiere en pubspec.yaml: `pdf` y `printing`.
 abstract final class QrPdf {
   static const _ink = PdfColor.fromInt(0xFF161314);
   static const _graphite = PdfColor.fromInt(0xFF3A3536);
   static const _rose = PdfColor.fromInt(0xFFF7B5CD);
-  static const _roseLight = PdfColor.fromInt(0xFFFBD3E2);
   static const _edge = PdfColor.fromInt(0x52161314); // tinta al 32 %, como los bordes de la app
 
   /// El PNG del logo teñido de rosa oscuro (mismo filtro que en la app), listo para el PDF.
@@ -45,13 +45,14 @@ abstract final class QrPdf {
   static Future<Uint8List> build(OwnerUnit unit, {PdfPageFormat format = PdfPageFormat.letter}) async {
     final doc = pw.Document(title: 'QR ${unit.label}', author: 'ABORDO');
 
-    // Tipografías de la app; sin conexión se usan las del PDF (sin acentos).
+    // Tipografías de la app (DM Sans y Nunito) leídas de los assets; si faltan se usan las del PDF (sin acentos).
+    Future<pw.Font> font(String file) async => pw.Font.ttf(await rootBundle.load('assets/fonts/$file'));
     pw.Font? regular, bold, extra, logo;
     try {
-      regular = await PdfGoogleFonts.plusJakartaSansMedium();
-      bold = await PdfGoogleFonts.plusJakartaSansBold();
-      extra = await PdfGoogleFonts.plusJakartaSansExtraBold();
-      logo = await PdfGoogleFonts.redHatDisplayBlack();
+      regular = await font('${AppFonts.body}-Medium.ttf');
+      bold = await font('${AppFonts.body}-Bold.ttf');
+      extra = await font('${AppFonts.display}-ExtraBold.ttf');
+      logo = await font('${AppFonts.display}-Black.ttf');
     } catch (_) {
       regular = bold = extra = logo = null;
     }

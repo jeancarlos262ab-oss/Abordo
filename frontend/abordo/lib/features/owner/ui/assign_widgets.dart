@@ -11,13 +11,23 @@ import '../../../core/widgets/dialogs.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'owner_widgets.dart';
+import '../../../core/theme/app_tones.dart';
 
 // ───────────────────────── Quién escoge la unidad ─────────────────────────
 
 /// Interruptor de dos opciones: los choferes escogen su unidad al empezar turno, o el dueño se la asigna
 /// (y entonces el chofer ya no puede escoger: solo ve su unidad y el botón de empezar).
 class AssignmentModeCard extends ConsumerStatefulWidget {
-  const AssignmentModeCard({super.key});
+  const AssignmentModeCard({super.key, this.onDark = false, this.bare = false, this.showTitle = true});
+
+  /// false: sin el título "¿Quién escoge la unidad?" (cuando el bloque que lo contiene ya lo dice).
+  final bool showTitle;
+
+  /// Va dentro de una franja negra (la de "Mis rutas"): sin franja propia y con texto blanco.
+  final bool onDark;
+
+  /// Va dentro de otro bloque (el de "Mis rutas"): sin franja propia, con texto de tinta.
+  final bool bare;
 
   @override
   ConsumerState<AssignmentModeCard> createState() => _AssignmentModeCardState();
@@ -44,48 +54,50 @@ class _AssignmentModeCardState extends ConsumerState<AssignmentModeCard> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final muted = context.palette.muted;
+    final dark = widget.onDark;
+    final main = dark ? Colors.white : context.inkColor;
+    final muted = dark ? Colors.white.withOpacity(.7) : context.palette.muted;
     final settings = ref.watch(settingsProvider).valueOrNull;
     final current = _pending ?? settings?.assignmentMode ?? 'driver_choice';
     final assigns = current == 'owner_assigns';
-    return _FullWidthStrip(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('¿Quién escoge la unidad?', style: text.titleMedium),
-          const SizedBox(height: 2),
-          Text(
-            assigns
-                ? 'Tú asignas la unidad de cada chofer. Ellos ya no pueden escoger: solo ven su unidad y empiezan el turno.'
-                : 'Cada chofer escoge su unidad al empezar el turno.',
-            style: text.bodySmall?.copyWith(color: muted),
-          ),
-          const SizedBox(height: 12),
-          // Selector de dos opciones pegadas en el centro, dentro de un mismo contorno negro; la activa va en negro.
-          Container(
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(99),
-              border: Border.all(color: context.inkColor, width: 1.5),
-            ),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _ModeOption(label: 'El chofer escoge', icon: AppIcons.user, selected: !assigns, onTap: () => _set('driver_choice'))),
-                  Expanded(child: _ModeOption(label: 'Yo la asigno', icon: AppIcons.bus, selected: assigns, onTap: () => _set('owner_assigns'))),
-                ],
-              ),
-            ),
-          ),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.showTitle) ...[
+          Text('¿Quién escoge la unidad?', style: text.titleSmall?.copyWith(color: main)),
+          const SizedBox(height: 1),
         ],
-      ),
+        Text(
+          assigns ? 'Tú asignas la unidad de cada chofer; ellos solo empiezan el turno.' : 'Cada chofer escoge su unidad al empezar el turno.',
+          style: text.bodySmall?.copyWith(color: muted),
+        ),
+        const SizedBox(height: 8),
+        // Selector de dos opciones pegadas en el centro, dentro de un mismo contorno; la activa va rellena.
+        Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: main, width: 1.5),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _ModeOption(label: 'El chofer escoge', icon: AppIcons.user, selected: !assigns, onDark: dark, onTap: () => _set('driver_choice'))),
+                Expanded(child: _ModeOption(label: 'Yo la asigno', icon: AppIcons.bus, selected: assigns, onDark: dark, onTap: () => _set('owner_assigns'))),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
+    return (dark || widget.bare) ? content : FullWidthStrip(child: content);
   }
 }
 
 class _ModeOption extends StatelessWidget {
-  const _ModeOption({required this.label, required this.icon, required this.selected, required this.onTap});
+  const _ModeOption({required this.label, required this.icon, required this.selected, required this.onTap, this.onDark = false});
+  final bool onDark;
   final String label;
   final IconData icon;
   final bool selected;
@@ -94,14 +106,14 @@ class _ModeOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final fg = selected ? context.buttonFg : context.inkColor;
+    final fg = onDark ? (selected ? AppColors.ink : Colors.white) : (selected ? context.buttonFg : context.inkColor);
     return Semantics(
       button: true,
       selected: selected,
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: selected ? context.buttonBg : Colors.transparent,
+        color: selected ? (onDark ? Colors.white : context.buttonBg) : Colors.transparent,
         child: InkWell(
           onTap: selected
               ? null
@@ -110,15 +122,15 @@ class _ModeOption extends StatelessWidget {
                   onTap();
                 },
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: const BoxConstraints(minHeight: 38),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(selected ? AppIcons.checkCircle : icon, size: 18, color: fg),
-                  const SizedBox(width: 7),
-                  Flexible(child: Text(label, style: text.labelLarge?.copyWith(color: fg), textAlign: TextAlign.center, maxLines: 2)),
+                  Icon(selected ? AppIcons.checkCircle : icon, size: 16, color: fg),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(label, style: text.labelMedium?.copyWith(color: fg), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 ],
               ),
             ),
@@ -131,19 +143,21 @@ class _ModeOption extends StatelessWidget {
 
 /// Franja rosa (un poco más oscura que el fondo), sin esquinas redondeadas ni borde, pegada a los lados de la ventana (se sale del margen
 /// de la pantalla). El contenido queda alineado con el margen normal de la página.
-class _FullWidthStrip extends StatelessWidget {
-  const _FullWidthStrip({required this.child});
+class FullWidthStrip extends StatelessWidget {
+  const FullWidthStrip({super.key, required this.child, this.color});
   final Widget child;
+
+  /// Relleno de la franja; por defecto el rosa intenso ([strongFill]).
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context).width;
-    // Rosa un poco más oscuro que el fondo de la pantalla (a medio camino hacia el rosa de los botones).
-    final fill = context.isDarkTheme ? context.palette.card : Color.lerp(context.palette.background, AppColors.roseButton, .5)!;
+    final fill = color ?? context.strongFill;
     final strip = ColoredBox(
       color: fill,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Dimens.pagePadding, vertical: 16),
+        padding: const EdgeInsets.symmetric(horizontal: Dimens.pagePadding, vertical: 10),
         child: child,
       ),
     );
@@ -177,39 +191,33 @@ class AssignStrip extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final muted = context.palette.muted;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
       decoration: BoxDecoration(color: context.inkAt(.06), borderRadius: BorderRadius.circular(Dimens.rMd)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          Semantics(
-            container: true,
-            label: '$label: $value',
-            excludeSemantics: true,
-            child: Row(
-              children: [
-                Icon(icon, size: 20, color: assigned ? context.inkColor : muted),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(label, style: text.labelSmall?.copyWith(color: muted)),
-                      const SizedBox(height: 1),
-                      Text(
-                        value,
-                        style: assigned ? text.titleSmall : text.bodyMedium?.copyWith(color: muted),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+          Expanded(
+            child: Semantics(
+              container: true,
+              label: '$label: $value',
+              excludeSemantics: true,
+              child: Row(
+                children: [
+                  Icon(icon, size: 16, color: assigned ? context.inkColor : muted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      value,
+                      style: assigned ? text.labelLarge : text.bodySmall?.copyWith(color: muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 10),
-          PillButton(label: actionLabel, icon: assigned ? AppIcons.refresh : AppIcons.plus, filled: !assigned, onPressed: onAction),
+          const SizedBox(width: 8),
+          PillButton(label: actionLabel, icon: assigned ? AppIcons.refresh : AppIcons.plus, filled: !assigned, dense: true, onPressed: onAction),
         ],
       ),
     );
@@ -262,11 +270,19 @@ class _AssignUnitListState extends ConsumerState<_AssignUnitList> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    // El selector necesita todas las unidades, no solo la primera página.
+    Future.microtask(() => ref.read(unitsProvider.notifier).loadAll());
+  }
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final muted = context.palette.muted;
-    final drivers = ref.watch(driversProvider).valueOrNull ?? const <DriverItem>[];
-    final units = (ref.watch(unitsProvider).valueOrNull ?? const <OwnerUnit>[]).where((u) => u.active).toList();
+    final drivers = ref.watch(driversProvider).valueOrNull?.items ?? const <DriverItem>[];
+    final unitsState = ref.watch(unitsProvider).valueOrNull;
+    final units = (unitsState?.items ?? const <OwnerUnit>[]).where((u) => u.active).toList();
     final driver = drivers.where((d) => d.id == widget.driverId).firstOrNull;
     if (driver == null) return const SizedBox.shrink();
     return Column(
@@ -274,7 +290,8 @@ class _AssignUnitListState extends ConsumerState<_AssignUnitList> {
       children: [
         Text('Elige la unidad que va a manejar ${driver.name}.', style: text.bodyMedium?.copyWith(color: muted)),
         const SizedBox(height: 12),
-        if (units.isEmpty)
+        if (unitsState?.hasMore ?? false) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator(minHeight: 2)),
+        if (units.isEmpty && !(unitsState?.hasMore ?? false))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text('No tienes unidades activas. Agrega o enciende una en la pestaña Unidades.', style: text.bodyMedium?.copyWith(color: muted), textAlign: TextAlign.center),
@@ -283,7 +300,7 @@ class _AssignUnitListState extends ConsumerState<_AssignUnitList> {
           _PickRow(
             leading: const _IconBubble(icon: AppIcons.bus),
             title: u.label,
-            subtitle: '${u.route} · ${Money.format(u.fareCents)}',
+            subtitle: '${u.route}, pasaje ${Money.format(u.fareCents)}',
             note: driver.assignedUnit?.id == u.id
                 ? 'Asignada a ${driver.name}'
                 : (u.assignedDriver == null ? null : 'La tiene ${u.assignedDriver!.name}; pasará a ${driver.name}'),
@@ -321,11 +338,19 @@ class _AssignDriverListState extends ConsumerState<_AssignDriverList> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    // El selector necesita todos los choferes, no solo la primera página.
+    Future.microtask(() => ref.read(driversProvider.notifier).loadAll());
+  }
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final muted = context.palette.muted;
-    final units = ref.watch(unitsProvider).valueOrNull ?? const <OwnerUnit>[];
-    final drivers = (ref.watch(driversProvider).valueOrNull ?? const <DriverItem>[]).where((d) => d.active).toList();
+    final units = ref.watch(unitsProvider).valueOrNull?.items ?? const <OwnerUnit>[];
+    final driversState = ref.watch(driversProvider).valueOrNull;
+    final drivers = (driversState?.items ?? const <DriverItem>[]).where((d) => d.active).toList();
     final unit = units.where((u) => u.id == widget.unitId).firstOrNull;
     if (unit == null) return const SizedBox.shrink();
     return Column(
@@ -333,7 +358,8 @@ class _AssignDriverListState extends ConsumerState<_AssignDriverList> {
       children: [
         Text('Elige quién va a manejar ${unit.label} (${unit.route}).', style: text.bodyMedium?.copyWith(color: muted)),
         const SizedBox(height: 12),
-        if (drivers.isEmpty)
+        if (driversState?.hasMore ?? false) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator(minHeight: 2)),
+        if (drivers.isEmpty && !(driversState?.hasMore ?? false))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text('No tienes choferes con acceso. Agrega uno en la pestaña Choferes.', style: text.bodyMedium?.copyWith(color: muted), textAlign: TextAlign.center),
@@ -345,7 +371,7 @@ class _AssignDriverListState extends ConsumerState<_AssignDriverList> {
             subtitle: '@${d.login}',
             note: unit.assignedDriver?.id == d.id
                 ? 'Chofer de ${unit.label}'
-                : (d.assignedUnit == null ? 'Sin unidad asignada' : 'Tiene ${d.assignedUnit!.label} · ${d.assignedUnit!.route}; pasará a ${unit.label}'),
+                : (d.assignedUnit == null ? 'Sin unidad asignada' : 'Tiene ${d.assignedUnit!.label} (${d.assignedUnit!.route}); pasará a ${unit.label}'),
             selected: unit.assignedDriver?.id == d.id,
             enabled: !_busy,
             onTap: () => _assign(context, ref, driverId: d.id, unitId: unit.id, done: '${d.name} ahora maneja ${unit.label}.', setBusy: (b) {

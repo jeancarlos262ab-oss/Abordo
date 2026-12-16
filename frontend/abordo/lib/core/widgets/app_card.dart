@@ -51,7 +51,10 @@ class AppCard extends StatelessWidget {
 
 /// Título de sección sobre fondo de pantalla: pequeño, en mayúsculas y con aire.
 class SectionLabel extends StatelessWidget {
-  const SectionLabel(this.label, {super.key, this.trailing, this.color});
+  const SectionLabel(this.label, {super.key, this.trailing, this.color, this.gap = 12});
+
+  /// Espacio bajo el título.
+  final double gap;
   final String label;
 
   /// Color del texto; por defecto el gris de la paleta.
@@ -62,7 +65,7 @@ class SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: EdgeInsets.only(bottom: gap),
       child: Row(
         children: [
           Expanded(

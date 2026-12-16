@@ -46,6 +46,14 @@ class BusLayer {
 
   bool get isReady => _ready;
 
+  DateTime _pausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Congela el redibujado de los buses un rato (mientras el usuario hace zoom o mueve el mapa). Cada cuadro manda el
+  /// modelo 3D completo al mapa nativo; hacerlo a la vez que un gesto lo vuelve brusco. La posición se calcula por
+  /// tiempo, así que al terminar el bus se pone donde debe estar, sin perder el hilo. Caduca solo.
+  void pauseFor(Duration d) => _pausedUntil = DateTime.now().add(d);
+  bool get _paused => DateTime.now().isBefore(_pausedUntil);
+
   /// Posición suavizada de un bus (null si no está en el mapa).
   ({double lat, double lng, double heading})? positionOf(String id) {
     final b = _shown[id];
@@ -119,7 +127,7 @@ class BusLayer {
       }
     }
     if (!_ready) return;
-    _render();
+    if (!_paused) _render();
     _timer ??= Timer.periodic(const Duration(milliseconds: 70), (_) => _tick());
   }
 
@@ -127,7 +135,7 @@ class BusLayer {
   void setZoom(double z) {
     if ((z - _zoom).abs() < .02) return;
     _zoom = z;
-    if (_ready) _render();
+    if (_ready && !_paused) _render();
   }
 
   void _tick() {
@@ -136,6 +144,7 @@ class BusLayer {
       _timer = null;
       return;
     }
+    if (_paused) return; // el usuario está haciendo zoom/moviendo el mapa: no se compite con el gesto
     // Mientras se desliza, el tamaño sigue al zoom aunque el usuario lo esté cambiando con los dedos.
     final z = _c?.cameraPosition?.zoom;
     if (z != null) _zoom = z;

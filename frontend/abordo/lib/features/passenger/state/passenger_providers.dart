@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/network_activity.dart';
 import '../../../core/providers.dart';
+import '../../../core/state/paged.dart';
 import '../../../core/utils/live_bus.dart';
 import '../../../core/utils/polling.dart';
 import '../data/passenger_repository.dart';
@@ -23,10 +22,19 @@ final passengerProfileProvider = FutureProvider<PassengerProfile>((ref) {
   return ref.watch(passengerRepositoryProvider).profile();
 });
 
-final paymentsProvider = FutureProvider<PaymentHistory>((ref) {
-  ref.watch(userIdProvider);
-  return ref.watch(passengerRepositoryProvider).payments();
-});
+/// Historial de pagos en páginas (scroll infinito).
+final paymentsProvider = AsyncNotifierProvider<PaymentsNotifier, PagedState<PaymentItem>>(PaymentsNotifier.new);
+
+class PaymentsNotifier extends PagedNotifier<PaymentItem> {
+  @override
+  Future<PageResult<PaymentItem>> fetchPage(int offset, int limit) => ref.read(passengerRepositoryProvider).paymentsPage(offset, limit);
+}
+
+extension PaymentsMonth on PagedState<PaymentItem> {
+  /// Lo gastado este mes y cuántos pasajes fueron: del servidor, sobre todos los pagos.
+  int get monthCents => meta['monthCents'] ?? 0;
+  int get monthCount => meta['monthCount'] ?? 0;
+}
 
 /// Consulta el cobro cada 2 s hasta que se pague, falle o venza.
 final chargeStatusProvider = StreamProvider.autoDispose.family<Charge, String>((ref, id) {

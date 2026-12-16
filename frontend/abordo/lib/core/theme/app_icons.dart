@@ -7,7 +7,6 @@ abstract final class AppIcons {
   static const IconData back = IconData(0xe138, fontFamily: 'PhosphorBold');
   static const IconData badge = IconData(0xe6f6, fontFamily: 'PhosphorBold');
   static const IconData bank = IconData(0xe0b4, fontFamily: 'PhosphorBold');
-  static const IconData bolt = IconData(0xe2de, fontFamily: 'PhosphorFill');
   static const IconData bus = IconData(0xe106, fontFamily: 'PhosphorFill');
   static const IconData busOutlined = IconData(0xe106, fontFamily: 'PhosphorRegular');
   static const IconData calendar = IconData(0xe10a, fontFamily: 'PhosphorBold');
@@ -22,7 +21,6 @@ abstract final class AppIcons {
   static const IconData checklist = IconData(0xeadc, fontFamily: 'PhosphorBold');
   static const IconData circleEmpty = IconData(0xe18a, fontFamily: 'PhosphorBold');
   static const IconData close = IconData(0xe4f6, fontFamily: 'PhosphorBold');
-  static const IconData coins = IconData(0xe78e, fontFamily: 'PhosphorBold');
   static const IconData dollar = IconData(0xe550, fontFamily: 'PhosphorBold');
   static const IconData dot = IconData(0xe18a, fontFamily: 'PhosphorFill');
   static const IconData eye = IconData(0xe220, fontFamily: 'PhosphorBold');
@@ -39,9 +37,7 @@ abstract final class AppIcons {
   static const IconData lock = IconData(0xe2fa, fontFamily: 'PhosphorBold');
   static const IconData money = IconData(0xe588, fontFamily: 'PhosphorBold');
   static const IconData path = IconData(0xe39c, fontFamily: 'PhosphorBold');
-  static const IconData pauseCircle = IconData(0xe3a0, fontFamily: 'PhosphorBold');
   static const IconData pencil = IconData(0xe3b4, fontFamily: 'PhosphorBold');
-  static const IconData percent = IconData(0xe3b6, fontFamily: 'PhosphorBold');
   static const IconData phone = IconData(0xe1e0, fontFamily: 'PhosphorBold');
   static const IconData play = IconData(0xe3d0, fontFamily: 'PhosphorFill');
   static const IconData playCircle = IconData(0xe3d2, fontFamily: 'PhosphorBold');
@@ -55,7 +51,6 @@ abstract final class AppIcons {
   static const IconData settings = IconData(0xe272, fontFamily: 'PhosphorFill');
   static const IconData settingsOutlined = IconData(0xe272, fontFamily: 'PhosphorRegular');
   static const IconData shield = IconData(0xe40c, fontFamily: 'PhosphorFill');
-  static const IconData signIn = IconData(0xe428, fontFamily: 'PhosphorBold');
   static const IconData signOut = IconData(0xe42a, fontFamily: 'PhosphorBold');
   static const IconData speakerOff = IconData(0xe45a, fontFamily: 'PhosphorBold');
   static const IconData speakerOn = IconData(0xe44a, fontFamily: 'PhosphorBold');

@@ -6,7 +6,10 @@ import '../theme/app_theme.dart';
 /// Tarjeta tipo boleto: dos mitades separadas por una línea punteada con muescas semicirculares
 /// recortadas de verdad a los lados (se ve el fondo de la pantalla a través de ellas).
 class TicketCard extends StatelessWidget {
-  const TicketCard({super.key, required this.top, required this.bottom, this.strip, this.details, this.footer});
+  const TicketCard({super.key, required this.top, required this.bottom, this.strip, this.details, this.footer, this.compact = false});
+
+  /// Boleto compacto: menos aire interno (pantallas donde el boleto es la acción principal).
+  final bool compact;
   final Widget top;
   final Widget bottom;
 
@@ -40,7 +43,7 @@ class TicketCard extends StatelessWidget {
             child: Container(
               width: double.infinity,
               color: p.card,
-              padding: const EdgeInsets.fromLTRB(22, 22, 22, 20 + _notch),
+              padding: compact ? const EdgeInsets.fromLTRB(16, 16, 16, 8 + _notch) : const EdgeInsets.fromLTRB(22, 22, 22, 20 + _notch),
               child: details == null
                   ? top
                   : Column(
@@ -60,14 +63,14 @@ class TicketCard extends StatelessWidget {
             child: Container(
               width: double.infinity,
               color: p.card,
-              padding: const EdgeInsets.fromLTRB(22, _notch + 18, 22, 22),
+              padding: compact ? const EdgeInsets.fromLTRB(16, _notch + 8, 16, 16) : const EdgeInsets.fromLTRB(22, _notch + 18, 22, 22),
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
                   Positioned(
                     left: 0,
                     right: 0,
-                    top: -(_notch + 18),
+                    top: -(_notch + (compact ? 8 : 18)),
                     child: SizedBox(height: 2, child: CustomPaint(painter: _DashPainter(p.text.withOpacity(.25)))),
                   ),
                   SizedBox(
@@ -84,6 +87,85 @@ class TicketCard extends StatelessWidget {
             ),
           ),
         ],
+    );
+  }
+}
+
+/// Franja gris del boleto: nombre de la unidad a la izquierda y [trailing] a la derecha
+/// (con cifras de ancho fijo si [tabularTrailing], para importes).
+class TicketStrip extends StatelessWidget {
+  const TicketStrip({super.key, required this.label, required this.trailing, this.tabularTrailing = false});
+  final String label;
+  final String trailing;
+  final bool tabularTrailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800);
+    return Row(
+      children: [
+        Expanded(child: Text(label, style: style, overflow: TextOverflow.ellipsis)),
+        const SizedBox(width: 10),
+        Text(trailing, style: tabularTrailing ? tabular(style) : style),
+      ],
+    );
+  }
+}
+
+/// Parte alta del boleto: unidad y ruta (con [kicker] y [note] opcionales) y, a la derecha, [trailing]
+/// (el bus o el importe).
+class TicketUnitHeader extends StatelessWidget {
+  const TicketUnitHeader({super.key, required this.label, required this.route, this.kicker, this.note, this.maxLines, this.trailing});
+  final String label;
+  final String route;
+  final String? kicker;
+  final String? note;
+  final int? maxLines;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final muted = context.palette.muted;
+    final overflow = maxLines == null ? null : TextOverflow.ellipsis;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (kicker != null) ...[
+                Text(kicker!, style: text.labelSmall?.copyWith(color: muted)),
+                const SizedBox(height: 2),
+              ],
+              Text(label, style: text.titleLarge, maxLines: maxLines, overflow: overflow),
+              Text(route, style: text.bodyMedium?.copyWith(color: muted), maxLines: maxLines, overflow: overflow),
+              if (note != null) ...[
+                const SizedBox(height: 6),
+                Text(note!, style: text.bodySmall?.copyWith(color: muted)),
+              ],
+            ],
+          ),
+        ),
+        if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+      ],
+    );
+  }
+}
+
+/// Pie del boleto pagado: "Total pagado" y el importe.
+class TicketTotalRow extends StatelessWidget {
+  const TicketTotalRow({super.key, required this.amount});
+  final String amount;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Row(
+      children: [
+        Expanded(child: Text('Total pagado', style: text.bodyLarge?.copyWith(color: context.palette.muted))),
+        Text(amount, style: tabular(text.headlineSmall)),
+      ],
     );
   }
 }

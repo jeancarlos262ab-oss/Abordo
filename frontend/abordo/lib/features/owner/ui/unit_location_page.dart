@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,15 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/map_after_transition.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/utils/periodic_rebuild.dart';
 import '../../../core/utils/route_info.dart';
-import '../../../core/widgets/pulse_dot.dart';
 import '../../../core/widgets/route_map.dart';
 import '../../../core/widgets/state_views.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
-import 'live_board.dart';
+import 'live_labels.dart';
 import 'owner_widgets.dart';
+import '../../../core/theme/app_tones.dart';
 
 /// Dónde va ahora mismo un chofer (o una unidad), con la misma pantalla de "Ver rutas": el mapa ocupa toda la
 /// pantalla, con un degradado arriba para el regreso y el título, los botones del mapa a un lado y, abajo, una ficha
@@ -48,50 +48,15 @@ class UnitLocationPage extends ConsumerStatefulWidget {
   ConsumerState<UnitLocationPage> createState() => _UnitLocationPageState();
 }
 
-class _UnitLocationPageState extends ConsumerState<UnitLocationPage> {
-  Timer? _tick;
+class _UnitLocationPageState extends ConsumerState<UnitLocationPage> with PeriodicRebuild<UnitLocationPage>, MapAfterTransition<UnitLocationPage> {
+  // Refresca los "hace X min" aunque no llegue una posición nueva.
+  @override
+  Duration get rebuildEvery => const Duration(seconds: 15);
 
   /// La cámara sigue al bus solo cuando el mapa ya cargó (así el acercamiento inicial se ve bien).
   bool _follow = false;
   bool _mapReady = false;
 
-  /// El mapa nativo se crea cuando la pantalla ya terminó de entrar (crearlo a media transición es lo más caro).
-  bool _mapOn = false;
-  Animation<double>? _anim;
-
-  @override
-  void initState() {
-    super.initState();
-    // Refresca los "hace X min" aunque no llegue una posición nueva.
-    _tick = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_mapOn || _anim != null) return;
-    final a = ModalRoute.of(context)?.animation;
-    if (a == null || a.status == AnimationStatus.completed) {
-      _mapOn = true;
-    } else {
-      _anim = a..addStatusListener(_onAnim);
-    }
-  }
-
-  void _onAnim(AnimationStatus st) {
-    if (st != AnimationStatus.completed) return;
-    _anim?.removeStatusListener(_onAnim);
-    if (mounted) setState(() => _mapOn = true);
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    _anim?.removeStatusListener(_onAnim);
-    super.dispose();
-  }
 
   String _blockedMessage(AsyncValue<LiveBoard> board, LiveShift? shift) {
     final unit = widget.unit;
@@ -133,7 +98,7 @@ class _UnitLocationPageState extends ConsumerState<UnitLocationPage> {
           fit: StackFit.expand,
           children: [
             // El mapa ocupa toda la pantalla, hasta los bordes.
-            if (!showMap || !_mapOn)
+            if (!showMap || !mapOn)
               ColoredBox(color: p.field)
             else
               LayoutBuilder(
@@ -195,17 +160,17 @@ class _UnitLocationPageState extends ConsumerState<UnitLocationPage> {
                         IconButton(
                           onPressed: () => Navigator.of(context).maybePop(),
                           tooltip: 'Regresar',
-                          style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                          style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: context.inkColor, fixedSize: const Size.square(48)),
                           icon: const Icon(AppIcons.back, size: 24),
                         ),
                         Expanded(
                           child: Semantics(
                             header: true,
-                            child: Text(title, textAlign: TextAlign.center, style: text.titleLarge?.copyWith(color: AppColors.ink), overflow: TextOverflow.ellipsis),
+                            child: Text(title, textAlign: TextAlign.center, style: text.titleLarge?.copyWith(color: context.inkColor), overflow: TextOverflow.ellipsis),
                           ),
                         ),
                         // Esquina superior derecha: girador negro mientras carga el mapa o la ubicación.
-                        SizedBox(width: 52, child: (loading || (showMap && (!_mapOn || !_mapReady))) ? const Center(child: MapLoader()) : null),
+                        SizedBox(width: 52, child: (loading || (showMap && (!mapOn || !_mapReady))) ? const Center(child: MapLoader()) : null),
                       ],
                     ),
                   ),
@@ -238,7 +203,7 @@ class _DriverCard extends StatelessWidget {
     final detail = [
       if (kmh != null) (kmh < 2 ? 'Detenido' : '$kmh km/h'),
       if (updated != null) 'Actualizado ${liveAgo(updated).toLowerCase()}',
-    ].join(' · ');
+    ].join(', ');
     final passengers = '${s.count} ${s.count == 1 ? 'pasajero' : 'pasajeros'}';
     final problem = s.offRoute || s.noSignal;
     final status = s.offRoute ? 'Fuera de ruta' : (s.noSignal ? 'Sin señal de GPS' : 'En ruta');
@@ -269,7 +234,7 @@ class _DriverCard extends StatelessWidget {
                         children: [
                           Icon(AppIcons.bus, size: 14, color: p.muted),
                           const SizedBox(width: 5),
-                          Expanded(child: Text('${s.unitLabel} · ${s.route}', style: text.bodySmall?.copyWith(color: p.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          Expanded(child: Text('${s.unitLabel}, ${s.route}', style: text.bodySmall?.copyWith(color: p.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
                         ],
                       ),
                     ],
@@ -295,11 +260,13 @@ class _DriverCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  if (problem) Icon(AppIcons.warning, size: 18, color: s.offRoute ? p.danger : p.muted) else PulseDot(size: 7, color: p.accent),
-                  SizedBox(width: problem ? 8 : 4),
+                  if (problem) ...[
+                    Icon(AppIcons.warning, size: 18, color: s.offRoute ? p.danger : p.muted),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: Text(
-                      detail.isEmpty ? status : '$status · $detail',
+                      detail.isEmpty ? status : '$status, $detail',
                       style: text.labelLarge?.copyWith(color: s.offRoute ? p.danger : null),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,

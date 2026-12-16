@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_tones.dart';
 
 enum ButtonKind {
   /// Acción principal: tinta en claro, rosa en oscuro.
@@ -49,8 +50,8 @@ class AppButton extends StatelessWidget {
     // contorno negro y texto negro, para que nunca haya dos botones negros juntos.
     final isRose = kind == ButtonKind.rose;
     final isSecondary = kind == ButtonKind.secondary;
-    final Color bg = isSecondary ? Colors.transparent : (isRose ? AppColors.pinkDeep : AppColors.ink);
-    final Color fg = isSecondary ? context.palette.text : (isRose ? AppColors.ink : Colors.white);
+    final Color bg = isSecondary ? Colors.transparent : (isRose ? AppColors.continueButton : context.buttonBg);
+    final Color fg = isSecondary ? context.palette.text : (isRose ? AppColors.ink : context.buttonFg);
     final side = isSecondary ? BorderSide(color: context.palette.text, width: 1.5) : BorderSide.none;
 
     final child = loading

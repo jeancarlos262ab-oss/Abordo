@@ -1,0 +1,109 @@
+/* Astryx: reset → componentes. El tema ABORDO se importa en main.tsx. */
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body { margin: 0; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation: none !important; } }
+
+/* Contenedor y bandas de sección */
+.container { width: 100%; max-width: 1120px; margin-inline: auto; padding-inline: clamp(20px, 5vw, 40px); box-sizing: border-box; }
+.band { padding-block: 80px; background: var(--color-background-body); color: var(--color-text-primary); }
+.band-muted { background: #F5F3F3; }
+.band-dark { background: #161314; color: #fff; }
+.hero.band { padding-top: clamp(56px, 8vw, 96px); padding-bottom: 0; }
+.hero-road { margin-top: clamp(64px, 8vw, 96px); }
+.hero-phone { width: min(260px, 70vw); position: relative; }
+.hero-phone > * { position: relative; }
+.stat-row { margin-top: clamp(56px, 7vw, 88px); }
+.logo { display: flex; align-items: center; gap: 10px; line-height: 1; }
+.logo img { height: 20px; width: auto; }
+.nav-desktop { display: none; }
+.nav-mobile { display: block; }
+@media (min-width: 820px) { .nav-desktop { display: flex; } .nav-mobile { display: none; } .band { padding-block: 120px; } }
+.site-header { position: sticky; top: 0; z-index: 50; background: #161314; border-bottom: 1px solid rgba(255,255,255,.08); padding-inline: clamp(20px, 5vw, 40px); }
+
+/* ───────── Teléfono: marco con pantalla negra o video ───────── */
+.phone { position: relative; width: 100%; overflow: hidden; box-sizing: border-box;
+  border: 5px solid #161314; border-radius: 1.5rem; background: #000; box-shadow: 0 0 0 1px #9a9a9a; }
+.phone[data-state='loading'], .phone[data-state='failed'] { aspect-ratio: 9 / 19; }
+.phone[data-state='loading'] { background: var(--color-background-muted); }
+.phone-video { display: block; width: 100%; height: auto; }
+.phone[data-state='loading'] .phone-video { position: absolute; inset: 0; height: 100%; visibility: hidden; }
+.phone-skeleton { position: absolute; inset: 0; }
+.phone-notch { position: absolute; left: 50%; top: 8px; z-index: 2; width: 10px; height: 10px; transform: translateX(-50%); border-radius: 50%; background: #161314; box-shadow: inset 0 0 0 2px #2a2a2e; }
+
+/* ───────── Bus en la carretera ───────── */
+.road { position: relative; height: 64px; overflow: hidden; }
+.road-line { position: absolute; inset: auto 0 0 0; height: 16px; background: #2a2527; }
+.road-ink .road-line { background-color: #161314; }
+.bus-pass { position: absolute; bottom: 10px; left: 0; width: 120px; transform: translateX(-130%); animation: busPass 10s linear infinite; }
+.bus-body { display: block; width: 100%; max-width: none; position: relative; animation: busBounce .35s ease-in-out infinite; }
+.wind { position: absolute; right: 96%; height: 1.5px; border-radius: 1px; background: rgba(255,255,255,.4); animation: windStreak .6s linear infinite, windGate 10s linear infinite; }
+.road-light .wind { background: rgba(22,19,20,.35); }
+.wind-1 { top: 22%; width: 70%; } .wind-2 { top: 44%; width: 95%; animation-delay: -.2s; } .wind-3 { top: 64%; width: 60%; animation-delay: -.4s; } .wind-4 { top: 82%; width: 80%; animation-delay: -.1s; }
+@keyframes busPass { 0% { transform: translateX(-130%); } 50%, 100% { transform: translateX(calc(100vw + 300px)); } }
+@keyframes windGate { 0%, 49% { visibility: visible; } 50%, 100% { visibility: hidden; } }
+@keyframes busBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+@keyframes windStreak { 0% { transform: translateX(0) scaleX(.2); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateX(-60%) scaleX(1); opacity: 0; } }
+.road-top { position: absolute; inset: auto 0 100% 0; }
+.road[data-paused] * { animation-play-state: paused; }
+
+/* Hero: palabra gigante de fondo y teléfono al frente */
+.hero { position: relative; overflow: hidden; }
+.hero-word { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none; user-select: none;
+  font-family: var(--font-family-heading); font-weight: 900; font-size: clamp(110px, 24vw, 340px); letter-spacing: -.045em; color: #221d1f; line-height: 1; }
+.hero .container { position: relative; z-index: 1; }
+.hero-media { position: relative; display: flex; justify-content: center; }
+/* Pasos sobre la carretera */
+.steps { position: relative; }
+.step { position: relative; padding-inline: 12px; }
+.step-stop { position: relative; display: flex; justify-content: center; align-items: center; height: 64px; margin-bottom: 20px; }
+@media (min-width: 820px) {
+  #como-funciona { overflow-x: clip; }
+  .steps::before { content: ''; position: absolute; top: 18px; left: 50%; width: 100vw; margin-left: -50vw; height: 28px; background-color: #161314;
+    background-image: repeating-linear-gradient(90deg, #F5F3F3 0 14px, transparent 14px 26px); background-size: 100% 3px; background-repeat: no-repeat; background-position: 0 50%; }
+}
+.step-n { position: relative; z-index: 1; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; border: 4px solid #161314; background: #F7B5CD; color: #161314; font-family: var(--font-family-heading); font-weight: 900; font-size: 16px; box-shadow: 0 0 0 4px #fff; }
+.eyebrow { font: 800 12px/1 var(--font-family-body); letter-spacing: .2em; text-transform: uppercase; color: var(--color-text-accent); }
+
+/* La app: tres pantallas sobre rosa */
+.band-rose { background: #F7B5CD; color: #161314; }
+.screens-phone { width: min(230px, 62vw); position: relative; margin-inline: auto; margin-bottom: 8px; }
+.screens-phone > * { position: relative; }
+.screens-phone:nth-child(2) { margin-top: 48px; }
+@media (max-width: 819px) { .screens-phone:nth-child(2) { margin-top: 0; } }
+.cap { margin-top: 36px; padding-top: 24px; text-align: center; }
+.section-head { max-width: 640px; padding-block-end: 56px; }
+.faq-head { position: static; }
+@media (min-width: 720px) { .faq-head { position: sticky; top: 104px; } }
+.hero-lead { max-width: 54ch; }
+.hero-actions { padding-top: 8px; }
+
+
+/* Botones de descarga: brillo que cruza */
+.shine { position: relative; display: inline-flex; overflow: hidden; border-radius: var(--radius-element); }
+.shine::after { content: ''; position: absolute; top: 0; left: -75%; width: 50%; height: 100%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,.55), transparent); transform: skewX(-20deg); animation: shine 3s ease-in-out infinite; }
+@keyframes shine { 0%, 60% { left: -75%; } 100% { left: 130%; } }
+
+/* Imágenes con Skeleton */
+.skel-img { position: relative; display: block; max-width: 100%; }
+.skel-img > img { display: block; width: 100%; height: auto; transition: opacity .3s ease; }
+.skel-img:not([data-loaded]) > img { opacity: 0; }
+.skel-img-ph { position: absolute; inset: 0; }
+.app-icon { flex-shrink: 0; border-radius: 20px; overflow: hidden; }
+
+/* Texto sobre la banda rosa / acento del hero (antes estilos en línea) */
+.on-rose { color: #161314; }
+.on-rose-soft { opacity: .75; }
+.head-gap-sm { padding-block-end: 48px; }
+.hl { color: var(--color-text-accent); }
+
+/* react-loading-skeleton: colores del tema (claro/oscuro). Se definen en el propio elemento
+   porque las variables de Astryx viven en el contenedor del tema, no en :root. */
+.skel { display: block; width: 100%; height: 100%; line-height: 1; }
+.skel .react-loading-skeleton {
+  --base-color: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+  --highlight-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent);
+}

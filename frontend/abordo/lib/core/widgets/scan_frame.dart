@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
-import '../utils/motion.dart';
+import '../utils/looping_animation.dart';
 
 /// Esquinas redondeadas tipo visor + barrido de escaneo animado. Enmarca un QR (o la cámara).
 ///
@@ -14,7 +14,8 @@ class ScanFrame extends StatefulWidget {
     this.size,
     this.scanning = true,
     this.locked = false,
-    this.color = AppColors.rose,
+    this.color,
+    this.rounded = false,
   });
   final Widget? child;
   final double? size;
@@ -22,43 +23,24 @@ class ScanFrame extends StatefulWidget {
 
   /// Código leído: el visor se encoge un poco y el barrido desaparece.
   final bool locked;
-  final Color color;
+  final Color? color;
+
+  /// Esquinas redondeadas. Por defecto no: esquinas en ángulo recto y el barrido ocupa todo el ancho.
+  final bool rounded;
 
   @override
   State<ScanFrame> createState() => _ScanFrameState();
 }
 
-class _ScanFrameState extends State<ScanFrame> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
-
-  bool get _running => widget.scanning && !widget.locked;
-
+class _ScanFrameState extends State<ScanFrame> with SingleTickerProviderStateMixin<ScanFrame>, LoopingAnimation<ScanFrame> {
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
+  Duration get loopPeriod => const Duration(milliseconds: 2200);
   @override
-  void didUpdateWidget(ScanFrame old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    if (!_running || reduceMotion(context)) {
-      _c.stop();
-      _c.value = .5;
-    } else if (!_c.isAnimating) {
-      _c.repeat(reverse: true);
-    }
-  }
-
+  bool get loopReverse => true;
   @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+  bool get loopEnabled => widget.scanning && !widget.locked;
+  @override
+  double get loopRestValue => .5;
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +49,7 @@ class _ScanFrameState extends State<ScanFrame> with SingleTickerProviderStateMix
       duration: const Duration(milliseconds: 240),
       curve: widget.locked ? Curves.easeOutBack : Curves.easeOut,
       child: CustomPaint(
-        foregroundPainter: _FramePainter(_c, _running && !reduceMotion(context), widget.color),
+        foregroundPainter: _FramePainter(loop, looping, widget.color ?? AppColors.rose, widget.rounded),
         child: Padding(padding: const EdgeInsets.all(14), child: widget.child),
       ),
     );
@@ -76,22 +58,23 @@ class _ScanFrameState extends State<ScanFrame> with SingleTickerProviderStateMix
 }
 
 class _FramePainter extends CustomPainter {
-  _FramePainter(this.t, this.scanning, this.color) : super(repaint: t);
+  _FramePainter(this.t, this.scanning, this.color, this.rounded) : super(repaint: t);
   final AnimationController t;
   final bool scanning;
   final Color color;
+  final bool rounded;
 
   @override
   void paint(Canvas canvas, Size size) {
     const len = 38.0;
-    const r = 18.0;
+    final r = rounded ? 18.0 : 0.0;
     const inset = 3.0;
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeCap = rounded ? StrokeCap.round : StrokeCap.butt
+      ..strokeJoin = rounded ? StrokeJoin.round : StrokeJoin.miter;
     final w = size.width - inset;
     final h = size.height - inset;
 
@@ -109,11 +92,17 @@ class _FramePainter extends CustomPainter {
 
     if (scanning) {
       // Línea delgada, sólida y sin degradado ni brillo.
-      final y = 16 + (size.height - 32) * Curves.easeInOut.transform(t.value);
-      canvas.drawRect(Rect.fromLTWH(18, y - 1, size.width - 36, 2), Paint()..color = color);
+      if (rounded) {
+        final y = 16 + (size.height - 32) * Curves.easeInOut.transform(t.value);
+        canvas.drawRect(Rect.fromLTWH(18, y - 1, size.width - 36, 2), Paint()..color = color);
+      } else {
+        // Cuadro recto: la línea cruza todo el ancho, de borde a borde.
+        final y = (size.height - 2) * Curves.easeInOut.transform(t.value);
+        canvas.drawRect(Rect.fromLTWH(0, y, size.width, 2), Paint()..color = color);
+      }
     }
   }
 
   @override
-  bool shouldRepaint(_FramePainter old) => old.scanning != scanning || old.color != color;
+  bool shouldRepaint(_FramePainter old) => old.scanning != scanning || old.color != color || old.rounded != rounded;
 }

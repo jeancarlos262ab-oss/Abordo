@@ -12,7 +12,7 @@ class BigLoader extends StatelessWidget {
         height: 36,
         child: Padding(
           padding: EdgeInsets.all(8),
-          child: CircularProgressIndicator(strokeWidth: 3, color: AppColors.ink),
+          child: CircularProgressIndicator(strokeWidth: 3),
         ),
       );
 }

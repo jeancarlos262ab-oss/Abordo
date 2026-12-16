@@ -164,7 +164,7 @@ def test_cobro_pendiente_vencido_se_ve_como_vencido_y_tokens_ajenos_no_rompen(wo
     clock.advance(seconds=400)  # vence (y el demo no concilia vencidos)
     # el demo "paga" por tiempo transcurrido: se consulta el estado con el demo apagado para ver el vencimiento local
     ctx = world.ctx
-    ctx.pey.pay_delay_ms = 10 ** 12
+    ctx.pey.get("demo").pay_delay_ms = 10 ** 12
     assert c.get(f"/api/public/charges/{hid}")[1]["status"] == "expired"
     assert c.get("/api/passenger/payments", ptok)[1]["payments"][0]["status"] == "expired"
     assert c.get("/api/public/charges/no-es-uuid")[0] == 400

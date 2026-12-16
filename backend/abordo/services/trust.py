@@ -21,6 +21,8 @@ class TrustService:
             raise not_found("No encontramos ese cobro.")
         if c["status"] != "paid":
             raise AppError(409, "not_paid", "Solo puedes reportar una unidad en la que ya pagaste.")
+        if c["mode"] == "demo" and not self.charges.demo_in_trust:
+            return  # un pago de demo no prueba que el pasajero estuvo en la unidad: no suspende unidades reales
         reporter = f"p:{c['passengerId']}" if c["passengerId"] else f"c:{c['id']}"
         if not self.trust.add_report(c["unitId"], c["id"], reporter, reason):
             return  # mismo cobro reportado dos veces: cuenta una sola

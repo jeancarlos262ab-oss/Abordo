@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'ajolote_pattern.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../theme/app_theme.dart';
@@ -35,7 +36,7 @@ class ResourceListView<T> extends StatelessWidget {
           value: value,
           onRetry: onRefresh,
           data: (items) => items.isEmpty
-              ? MessageView(icon: emptyIcon, message: emptyMessage, actionLabel: addLabel, onAction: onAdd)
+              ? MessageView(face: AjoloteVariant.dueno, icon: emptyIcon, message: emptyMessage, actionLabel: addLabel, onAction: onAdd, shine: true)
               : RefreshIndicator(
                   onRefresh: onRefresh,
                   child: ListView.separated(

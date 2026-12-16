@@ -12,12 +12,12 @@ class QrMark extends StatefulWidget {
     this.size = 120,
     this.background = Colors.white,
     this.foreground = AppColors.ink,
-    this.line = AppColors.pinkDeep,
+    this.line,
   });
   final double size;
   final Color background;
   final Color foreground;
-  final Color line;
+  final Color? line;
 
   @override
   State<QrMark> createState() => _QrMarkState();
@@ -72,9 +72,9 @@ class _QrMarkState extends State<QrMark> with SingleTickerProviderStateMixin {
                 child: Container(
                   height: 4,
                   decoration: BoxDecoration(
-                    color: widget.line,
+                    color: widget.line ?? AppColors.pinkDeep,
                     borderRadius: BorderRadius.circular(2),
-                    boxShadow: [BoxShadow(color: widget.line.withOpacity(.6), blurRadius: 8)],
+                    boxShadow: [BoxShadow(color: (widget.line ?? AppColors.pinkDeep).withOpacity(.6), blurRadius: 8)],
                   ),
                 ),
               ),

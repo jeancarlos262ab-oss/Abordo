@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/ajolote_pattern.dart';
+import '../../../core/theme/app_tones.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -91,10 +93,10 @@ class _TripStatusPageState extends ConsumerState<TripStatusPage> {
       hero: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(c == null ? 'Tu viaje' : (active ? 'Viaje en curso' : 'Viaje finalizado'), style: text.headlineMedium?.copyWith(color: AppColors.ink)),
+          Text(c == null ? 'Tu viaje' : (active ? 'Viaje en curso' : 'Viaje finalizado'), style: text.headlineMedium?.copyWith(color: context.inkColor)),
           if (c != null) ...[
             const SizedBox(height: 2),
-            Text('${c.unitLabel} · ${c.route}', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+            Text('${c.unitLabel}\n${c.route}', style: text.bodyLarge?.copyWith(color: context.palette.muted)),
           ],
         ],
       ),
@@ -103,7 +105,7 @@ class _TripStatusPageState extends ConsumerState<TripStatusPage> {
         onRetry: () => ref.invalidate(tripProvider(widget.chargeId)),
         data: (c) {
           if (c.status != ChargeStatus.paid) {
-            return const MessageView(icon: AppIcons.warningCircle, message: 'Este viaje no se pagó, así que no hay estado que mostrar.');
+            return const MessageView(face: AjoloteVariant.pasajero, icon: AppIcons.warningCircle, message: 'Este viaje no se pagó, así que no hay estado que mostrar.');
           }
           return _Body(charge: c);
         },
@@ -159,32 +161,18 @@ class _Body extends StatelessWidget {
         ],
         const SizedBox(height: 16),
         TicketCard(
-          top: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(charge.unitLabel, style: text.titleLarge),
-                    Text(charge.route, style: text.bodyMedium?.copyWith(color: p.muted)),
-                  ],
-                ),
-              ),
-              Text(Money.format(charge.amountCents), style: tabular(text.headlineSmall)),
-            ],
+          top: TicketUnitHeader(
+            label: charge.unitLabel,
+            route: charge.route,
+            trailing: Text(Money.format(charge.amountCents), style: tabular(text.headlineSmall)),
           ),
           details: TicketInfoGrid(items: [
             TicketInfo('FOLIO', _folio(charge), icon: AppIcons.receipt),
             TicketInfo('PAGADO', paidAt == null ? '—' : AppDates.dayTime(paidAt), icon: AppIcons.calendar),
-            const TicketInfo('MÉTODO', 'CoDi · app de tu banco', icon: AppIcons.bank),
+            const TicketInfo('MÉTODO', 'CoDi desde la app de tu banco', icon: AppIcons.bank),
             TicketInfo('ESTADO', active ? 'En viaje' : (byDriver ? 'Turno terminado' : 'Finalizado'), icon: active ? AppIcons.bus : AppIcons.checkCircle),
           ]),
-          bottom: Row(
-            children: [
-              Expanded(child: Text('Total pagado', style: text.bodyLarge?.copyWith(color: p.muted))),
-              Text(Money.format(charge.amountCents), style: tabular(text.headlineSmall)),
-            ],
-          ),
+          bottom: TicketTotalRow(amount: Money.format(charge.amountCents)),
           footer: TicketBarcode(seed: _folio(charge)),
         ),
       ],

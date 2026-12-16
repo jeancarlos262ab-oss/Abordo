@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../state/dark_background.dart';
 import '../utils/cover_scene.dart';
 
 /// PNG del bus para los boletos (decláralo en pubspec.yaml: `assets/bus/`).
@@ -25,6 +26,11 @@ class BusImage extends StatelessWidget {
   const BusImage.city({super.key, this.width = 190, required this.scene, this.repaint}) : asset = busCityAsset;
 
   final String asset;
+
+  /// Variante del modo oscuro: el mismo nombre con `_dark` antes de la extensión
+  /// (`bus.png` → `bus_dark.png`, `bus_perfil.png` → `bus_perfil_dark.png`).
+  String get darkAsset => asset.replaceFirst('.png', '_dark.png');
+
   final double width;
 
   /// Escena de la hora del día (la misma de la portada). Sin ella, el bus se ve con sus colores originales.
@@ -41,15 +47,22 @@ class BusImage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final image = Image.asset(
-      asset,
-      width: width,
-      fit: BoxFit.contain,
-      filterQuality: FilterQuality.medium,
-      gaplessPlayback: true,
-      errorBuilder: (_, __, ___) => SizedBox(width: width, height: width * .4), // sin el PNG, solo deja el espacio
-    );
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: darkBackground, // al cambiar de modo, el bus cambia al instante
+        builder: (_, dark, __) => _build(dark),
+      );
+
+  Widget _build(bool dark) {
+    Widget imageOf(String path, {Widget Function()? fallback}) => Image.asset(
+          path,
+          width: width,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => fallback?.call() ?? SizedBox(width: width, height: width * .4), // sin el PNG, solo deja el espacio
+        );
+    // En modo oscuro se usa el bus `_dark`; si ese archivo falta, cae al normal.
+    final image = dark ? imageOf(darkAsset, fallback: () => imageOf(asset)) : imageOf(asset);
 
     final get = scene;
     if (get == null) return ExcludeSemantics(child: image);
@@ -60,19 +73,6 @@ class BusImage extends StatelessWidget {
       return Stack(
         alignment: Alignment.bottomCenter,
         children: [
-          // Sombra en el suelo (más marcada de noche).
-          Positioned(
-            left: width * .08,
-            right: width * .08,
-            bottom: 0,
-            height: width * .045,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(.12 + .13 * sc.night),
-                borderRadius: BorderRadius.circular(99),
-              ),
-            ),
-          ),
           ColorFiltered(colorFilter: ColorFilter.mode(tint(sc), BlendMode.modulate), child: child),
         ],
       );

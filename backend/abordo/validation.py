@@ -5,6 +5,7 @@ import math
 import re
 import uuid as _uuid
 
+from . import policy
 from .errors import AppError
 from .timeutil import is_real_date
 
@@ -202,3 +203,15 @@ def pesos_cents():
 
 def phone_mx():
     return string(pattern=r"\d{10}", msg="Teléfono de 10 dígitos")
+
+
+def pin():
+    """PIN de chofer: exactamente 6 números y nada trivial (000000, 123456, 121212…)."""
+    base = string(pattern=r"\d{6}", msg="El PIN debe tener 6 números")
+
+    def v(x):
+        x = base(x)
+        if policy.weak_pin(x):
+            raise Invalid("Ese PIN es muy fácil de adivinar. Evita repetidos y secuencias como 123456.")
+        return x
+    return v

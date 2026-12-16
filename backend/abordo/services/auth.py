@@ -1,4 +1,5 @@
 import base64
+import hmac
 import re
 
 from .. import security
@@ -25,7 +26,7 @@ class AuthService:
         return security.hash_secret(secret, self.config.bcrypt_rounds)
 
     def _session(self, u: dict) -> dict:
-        return {"token": security.sign_token(u["id"], u["role"], self.jwt_key, self.config.jwt_expires_s), "user": public_user(u)}
+        return {"token": security.sign_token(u["id"], u["role"], self.jwt_key, self.config.jwt_expires_s, security.secret_version(u["secretHash"])), "user": public_user(u)}
 
     def _register(self, role: str, name: str, login: str, secret: str) -> dict:
         if self.users.find_by_login(login):
@@ -44,9 +45,12 @@ class AuthService:
     def login(self, d: dict) -> dict:
         u = self.users.find_by_login(d["login"])
         ok = security.check_secret(d["secret"], u["secretHash"] if u else None, self.config.bcrypt_rounds)
+        # El usuario se escribe EXACTO como se registró (mayúsculas incluidas): "Juan" no entra como "juan". La búsqueda
+        # sigue sin distinguir mayúsculas solo para que nadie pueda registrar "Juan" teniendo ya a "juan" (suplantación).
+        exact = u is not None and hmac.compare_digest(u["login"].encode(), d["login"].encode())
         # Un usuario de otro rol (p. ej. un dueño entrando por la puerta del pasajero) recibe lo mismo que con una
         # contraseña mala: no se revela que existe en otra entrada.
-        if not u or not ok or not u["active"] or u["role"] != d["role"]:
+        if not u or not exact or not ok or not u["active"] or u["role"] != d["role"]:
             raise unauthorized("Usuario o contraseña incorrectos.")
         return self._session(u)
 
@@ -55,7 +59,10 @@ class AuthService:
         if not p:
             return None
         u = self.users.find_by_id(p["sub"])  # un fallo de base de datos es un 500, no una "sesión terminada"
-        return u if u and u["active"] and u["role"] == p["role"] else None
+        if not (u and u["active"] and u["role"] == p["role"]):
+            return None
+        # Token de antes de un cambio de PIN/contraseña (o sin huella): ya no vale.
+        return u if hmac.compare_digest(p["pv"], security.secret_version(u["secretHash"])) else None
 
     @staticmethod
     def me(user): return public_user(user)

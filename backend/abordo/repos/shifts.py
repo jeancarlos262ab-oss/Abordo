@@ -10,7 +10,14 @@ def to_shift(it: dict | None) -> dict | None:
         return None
     return {"id": it["id"], "ownerId": it["ownerId"], "driverId": it["driverId"], "unitId": it["unitId"], "startedAt": it["startedAt"],
             "endedAt": it.get("endedAt"), "paySeq": it.get("paySeq", 0), "paidCount": it.get("paidCount", 0),
-            "paidCents": it.get("paidCents", 0), "lastPaidAt": it.get("lastPaidAt")}
+            "paidCents": it.get("paidCents", 0), "lastPaidAt": it.get("lastPaidAt"),
+            "livePaidCount": it.get("livePaidCount", 0), "livePaidCents": it.get("livePaidCents", 0)}
+
+
+def totals_of(shift: dict, mode: str) -> dict:
+    """Lo cobrado en el turno en ese modo. `paidCount/paidCents` son los de demo (así eran antes de existir el modo real)."""
+    return {"count": shift["paidCount"], "amountCents": shift["paidCents"]} if mode == "demo" else \
+           {"count": shift["livePaidCount"], "amountCents": shift["livePaidCents"]}
 
 
 class ShiftsRepo:

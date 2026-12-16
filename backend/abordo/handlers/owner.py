@@ -4,6 +4,7 @@ from ..clabe import is_valid_clabe
 from ..context import get_ctx
 from ..errors import AppError
 from ..http import Router, created, make_handler, no_content, ok
+from ..pagination import page_query
 from ..ratelimit import hit
 
 router = Router(role="owner")
@@ -37,7 +38,7 @@ _route_fields = {
     "points": v.array(_point, min=2, max=60, min_msg="Marca al menos el inicio y el fin.", max_msg="Máximo 60 puntos por ruta."),
     "routePath": v.optional(v.array(v.pair(_lat, _lng), min=2, max=5000, max_msg="El trazo de la ruta es demasiado largo.")),
 }
-_driver_fields = {"name": v.string(min=2, max=80, trim=True), "pin": v.string(pattern=r"\d{4,6}", msg="El PIN debe tener de 4 a 6 números")}
+_driver_fields = {"name": v.string(min=2, max=80, trim=True), "pin": v.pin()}
 
 
 def _unit_create(cfg):
@@ -52,6 +53,7 @@ _route_patch = v.obj(_route_fields, partial=True)
 _driver_create = v.obj({**_driver_fields, "login": v.string(min=3, max=40, trim=True, pattern=r"[\w.@-]+", msg="Usa letras, números, punto o guion")})
 _driver_patch = v.obj({**_driver_fields, "active": v.boolean()}, partial=True)
 _assign = v.obj({"unitId": v.nullable(v.integer(min=1, max=v.INT4_MAX))})
+_list_q = v.obj(page_query())
 _summary_q = v.obj({"date": v.default(v.date_str(), timeutil.today_mx)})
 _charges_q = v.obj({"date": v.default(v.date_str(), timeutil.today_mx),
                     "unitId": v.optional(v.integer(min=-v.INT4_MAX, max=v.INT4_MAX, coerce=True)),
@@ -78,30 +80,38 @@ def _pid(req):
 
 @router.route("GET", "/api/owner/settings")
 def get_settings(req, ctx):
-    return ok(ctx.owners.settings_view(req.user["id"]))
+    return ok(ctx.owners.settings_view(req.user["id"], req.mode(ctx.config)))
 
 
 @router.route("PUT", "/api/owner/settings")
 def put_settings(req, ctx):
     _verify_limit(req, ctx)
-    return ok(ctx.owners.save_settings(req.user["id"], v.validate(_settings, req.json())))
+    return ok(ctx.owners.save_settings(req.user["id"], v.validate(_settings, req.json()), req.mode(ctx.config)))
 
 
 @router.route("PUT", "/api/owner/assignment-mode")
 def assignment_mode(req, ctx):
     """Quién escoge la unidad del turno. No toca los datos de cobro, así que no reinicia la verificación."""
-    return ok(ctx.owners.set_assignment_mode(req.user["id"], v.validate(_mode, req.json())["mode"]))
+    return ok(ctx.owners.set_assignment_mode(req.user["id"], v.validate(_mode, req.json())["mode"], req.mode(ctx.config)))
 
 
 @router.route("POST", "/api/owner/verification")
 def verification(req, ctx):
     _verify_limit(req, ctx)
-    return ok(ctx.owners.verify_now(req.user["id"]))
+    return ok(ctx.owners.verify_now(req.user["id"], req.mode(ctx.config)))
+
+
+@router.route("POST", "/api/owner/codi-check")
+def codi_check(req, ctx):
+    """Comprueba si la llave de pey ya puede cobrar con CoDi. En real crea un QR de prueba de $1 sin pagar, así que se limita."""
+    hit(ctx.db, ctx.config, "codi_check", f"owner:{req.user['id']}", 10, 3600)
+    return ok(ctx.owners.codi_check(req.user["id"], req.mode(ctx.config)), no_store=True)
 
 
 @router.route("GET", "/api/owner/units")
 def list_units(req, ctx):
-    return ok({"units": ctx.owners.list_units(req.user["id"])})
+    q = v.validate(_list_q, req.query, "query")
+    return ok(ctx.owners.list_units(req.user["id"], q.get("limit"), q["offset"]))
 
 
 @router.route("POST", "/api/owner/units")
@@ -119,7 +129,8 @@ def patch_unit(req, ctx):
 
 @router.route("GET", "/api/owner/routes")
 def list_routes(req, ctx):
-    return ok({"routes": ctx.owners.list_routes(req.user["id"])})
+    q = v.validate(_list_q, req.query, "query")
+    return ok(ctx.owners.list_routes(req.user["id"], q.get("limit"), q["offset"]))
 
 
 @router.route("POST", "/api/owner/routes", body_limit=400_000)
@@ -144,7 +155,8 @@ def delete_route(req, ctx):
 
 @router.route("GET", "/api/owner/drivers")
 def list_drivers(req, ctx):
-    return ok({"drivers": ctx.owners.list_drivers(req.user["id"])})
+    q = v.validate(_list_q, req.query, "query")
+    return ok(ctx.owners.list_drivers(req.user["id"], q.get("limit"), q["offset"]))
 
 
 @router.route("POST", "/api/owner/drivers")
@@ -169,18 +181,18 @@ def assign_unit(req, ctx):
 @router.route("GET", "/api/owner/live")
 def live(req, ctx):
     """Choferes con turno abierto. La app lo consulta cada pocos segundos; nunca se cachea."""
-    return ok(ctx.reports.live(req.user["id"]), no_store=True)
+    return ok(ctx.reports.live(req.user["id"], req.mode(ctx.config)), no_store=True)
 
 
 @router.route("GET", "/api/owner/reports/summary")
 def summary(req, ctx):
-    return ok(ctx.reports.summary(req.user["id"], v.validate(_summary_q, req.query, "query")["date"]))
+    return ok(ctx.reports.summary(req.user["id"], v.validate(_summary_q, req.query, "query")["date"], req.mode(ctx.config)))
 
 
 @router.route("GET", "/api/owner/charges")
 def charges(req, ctx):
     q = v.validate(_charges_q, req.query, "query")
-    return ok(ctx.reports.history(req.user["id"], q["date"], q.get("unitId"), q.get("driverId"), q["limit"], q["offset"]))
+    return ok(ctx.reports.history(req.user["id"], q["date"], q.get("unitId"), q.get("driverId"), q["limit"], q["offset"], req.mode(ctx.config)))
 
 
 handler = make_handler(router, get_ctx)

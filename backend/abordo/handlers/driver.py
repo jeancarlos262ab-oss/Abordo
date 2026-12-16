@@ -21,17 +21,17 @@ def assignment(req, ctx):
 
 @router.route("GET", "/api/driver/shift")
 def shift(req, ctx):
-    return ok(ctx.shifts.current(req.user))
+    return ok(ctx.shifts.current(req.user, req.mode(ctx.config)))
 
 
 @router.route("POST", "/api/driver/shift")
 def start(req, ctx):
-    return created(ctx.shifts.start(req.user, v.validate(_start, req.json()).get("unitId")))
+    return created(ctx.shifts.start(req.user, v.validate(_start, req.json()).get("unitId"), req.mode(ctx.config)))
 
 
 @router.route("DELETE", "/api/driver/shift")
 def end(req, ctx):
-    return ok(ctx.shifts.end(req.user))
+    return ok(ctx.shifts.end(req.user, req.mode(ctx.config)))
 
 
 @router.route("POST", "/api/driver/shift/position")
@@ -42,7 +42,7 @@ def position(req, ctx):
 
 @router.route("GET", "/api/driver/shift/payments")
 def payments(req, ctx):
-    return ok(ctx.shifts.new_payments(req.user, v.validate(_after, req.query, "query")["afterSeq"]))
+    return ok(ctx.shifts.new_payments(req.user, v.validate(_after, req.query, "query")["afterSeq"], req.mode(ctx.config)))
 
 
 handler = make_handler(router, get_ctx)

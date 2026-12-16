@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../../../core/state/dark_background.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -40,6 +44,13 @@ class _ScanRoute extends PageRouteBuilder<String> {
   bool canTransitionFrom(TransitionRoute<dynamic> previousRoute) => false;
 }
 
+/// Log de diagnóstico del escáner. `print` sí sale en el APK release (etiqueta `flutter` en logcat):
+/// en la PC, con el cable USB: `adb logcat -s flutter`.
+void _log(String msg) {
+  // ignore: avoid_print
+  print('[SCAN] $msg');
+}
+
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   static const _side = 252.0;
   static const _align = -.25; // el visor queda un poco arriba del centro
@@ -49,14 +60,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   bool _invalid = false;
   bool _locked = false;
 
+  // Diagnóstico.
+  int _detects = 0;
+  bool _errorLogged = false;
+  Timer? _watchdog;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _log('initState: página abierta');
+    // Si a los 4 s no hubo ni error ni lecturas, lo dejamos escrito (cámara encendida pero sin leer, o en negro).
+    _watchdog = Timer(const Duration(seconds: 4), () {
+      _log('4 s después: onDetect llamado $_detects veces, errorBuilder ${_errorLogged ? "SÍ" : "no"} se mostró, mounted=$mounted');
+    });
   }
 
   @override
   void dispose() {
+    _log('dispose (onDetect llamado $_detects veces)');
+    _watchdog?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
@@ -66,6 +89,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   // otra vez, si no se queda en negro aunque ya esté concedido.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _log('lifecycle: $state (handled=$_handled)');
     if (_handled) return;
     if (state == AppLifecycleState.resumed) {
       _start();
@@ -76,19 +100,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   Future<void> _start() async {
     try {
+      _log('start(): pidiendo encender la cámara');
       await _controller.start();
-    } catch (_) {
+      _log('start(): OK');
+    } catch (e, st) {
       // Ya estaba encendida, o el permiso sigue negado (el errorBuilder lo muestra).
+      _log('start(): ERROR ${e.runtimeType}: $e\n$st');
     }
   }
 
   Future<void> _stop() async {
     try {
+      _log('stop()');
       await _controller.stop();
-    } catch (_) {}
+    } catch (e) {
+      _log('stop(): ERROR ${e.runtimeType}: $e');
+    }
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
+    _detects++;
+    if (_detects <= 5 || _detects % 30 == 0) {
+      _log('onDetect #$_detects: ${capture.barcodes.length} códigos ${[for (final b in capture.barcodes) '"${b.rawValue}"']}');
+    }
     if (_handled) return;
     for (final b in capture.barcodes) {
       final code = UnitCode.parse(b.rawValue ?? '');
@@ -121,21 +155,38 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             MobileScanner(
               controller: _controller,
               onDetect: _onDetect,
-              errorBuilder: (context, error, child) => Theme(
-                data: AppTheme.light,
-                child: ColoredBox(
-                  color: AppColors.rose,
-                  child: MessageView(
-                    icon: AppIcons.cameraOff,
-                    message: 'No pudimos abrir la cámara. Permite el acceso a la cámara o escribe el número de la unidad.',
-                    actionLabel: 'Escribir el número',
-                    onAction: () => Navigator.of(context).pop(),
+              errorBuilder: (context, error, child) {
+                if (!_errorLogged) {
+                  _errorLogged = true;
+                  // dynamic: los campos del error cambian entre versiones de mobile_scanner.
+                  final dynamic e = error;
+                  String field(String name, dynamic Function() get) {
+                    try {
+                      return '$name=${get()}';
+                    } catch (_) {
+                      return '$name=(n/a)';
+                    }
+                  }
+
+                  _log('errorBuilder: $error | ${field('errorCode', () => e.errorCode)} | ${field('errorDetails', () => e.errorDetails)} | '
+                      '${field('message', () => e.errorDetails?.message)} | ${field('code', () => e.errorDetails?.code)} | ${field('details', () => e.errorDetails?.details)}');
+                }
+                return Theme(
+                  data: darkBackground.value ? AppTheme.grayBackground : AppTheme.light,
+                  child: ColoredBox(
+                    color: AppColors.rose,
+                    child: MessageView(
+                      icon: AppIcons.cameraOff,
+                      message: 'No pudimos abrir la cámara. Permite el acceso a la cámara o escribe el número de la unidad.',
+                      actionLabel: 'Escribir el número',
+                      onAction: () => Navigator.of(context).pop(),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
             IgnorePointer(child: CustomPaint(painter: _ScrimPainter(side: _side, align: _align))),
-            Align(alignment: const Alignment(0, _align), child: ScanFrame(size: _side, locked: _locked, scanning: false)),
+            Align(alignment: const Alignment(0, _align), child: ScanFrame(size: _side, locked: _locked, scanning: !_locked, rounded: false)),
             SafeArea(
               child: Align(
                 alignment: Alignment.topLeft,
@@ -154,7 +205,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               alignment: Alignment.bottomCenter,
               child: Container(
                 padding: EdgeInsets.fromLTRB(22, 26, 22, 22 + MediaQuery.paddingOf(context).bottom),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: AppColors.rose,
                   borderRadius: BorderRadius.vertical(top: Radius.circular(Dimens.rXl)),
                 ),
@@ -189,75 +240,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            // Línea de escaneo: toda la pantalla, de arriba abajo y de regreso.
-            IgnorePointer(child: _SweepLine(active: !_locked)),
           ],
         ),
       ),
     );
   }
-}
-
-/// Línea delgada y sólida que recorre la pantalla completa de arriba a abajo y de abajo a arriba.
-class _SweepLine extends StatefulWidget {
-  const _SweepLine({required this.active});
-  final bool active;
-
-  @override
-  State<_SweepLine> createState() => _SweepLineState();
-}
-
-class _SweepLineState extends State<_SweepLine> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(_SweepLine old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    if (!widget.active || MediaQuery.disableAnimationsOf(context)) {
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (context, _) => CustomPaint(painter: _SweepPainter(Curves.easeInOut.transform(_c.value)), size: Size.infinite),
-    );
-  }
-}
-
-class _SweepPainter extends CustomPainter {
-  const _SweepPainter(this.t);
-  final double t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final y = (size.height - 2) * t;
-    canvas.drawRect(Rect.fromLTWH(0, y, size.width, 2), Paint()..color = AppColors.rose);
-  }
-
-  @override
-  bool shouldRepaint(_SweepPainter old) => old.t != t;
 }
 
 /// Botón secundario pensado para el panel oscuro de la cámara (no depende del tema del teléfono).
@@ -293,7 +280,7 @@ class _ScrimPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cy = size.height / 2 + align * (size.height - side) / 2;
-    final hole = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(size.width / 2, cy), width: side, height: side), const Radius.circular(24));
+    final hole = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(size.width / 2, cy), width: side, height: side), Radius.zero);
     final path = Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRRect(hole));
     canvas.drawPath(path, Paint()..color = Colors.black.withOpacity(.58));
   }

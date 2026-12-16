@@ -139,8 +139,8 @@ def test_la_reincidencia_suspende_al_dueno_y_bloquea_su_llave(make_app):
     ctx, c = make_app(trust=TrustConfig(min_reports=1, new_owner_max_units=5))
     w = World(ctx, c).setup()
     u2 = c.post("/api/owner/units", {"label": "Unidad 2", "route": "Ruta 52"}, w.otok)[1]
-    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "1234"}, w.otok)[1]
-    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "1234", "role": "driver"})[1]["token"]
+    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "483920"}, w.otok)[1]
+    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "483920", "role": "driver"})[1]["token"]
     w.start_shift()
     c.post("/api/driver/shift", {"unitId": u2["id"]}, d2tok)
     for code in (w.unit["code"], u2["code"]):
@@ -230,7 +230,7 @@ def test_usuario_de_chofer_unico_por_dueno_con_variantes(app):
     w = World(ctx, c)
     t1, _, _ = w.register_owner("combis", "Dueño Uno", key="pey_llave_uno_1111")
     t2, _, _ = w.register_owner("taxis", "Dueño Dos", key="pey_llave_dos_2222")
-    mk = lambda t, login="juan": c.post("/api/owner/drivers", {"name": "Juan", "login": login, "pin": "1234"}, t)
+    mk = lambda t, login="juan": c.post("/api/owner/drivers", {"name": "Juan", "login": login, "pin": "483920"}, t)
     st, d = mk(t1)
     assert st == 201 and d["login"] == "juan"
     st, d = mk(t2)
@@ -243,9 +243,9 @@ def test_usuario_de_chofer_unico_por_dueno_con_variantes(app):
     # el chofer se puede apagar y cambiar de PIN
     did = c.get("/api/owner/drivers", t1)[1]["drivers"][0]["id"]
     assert c.patch(f"/api/owner/drivers/{did}", {"active": False}, t1)[1]["active"] is False
-    assert c.post("/api/auth/login", {"login": "juan", "secret": "1234", "role": "driver"})[0] == 401
-    c.patch(f"/api/owner/drivers/{did}", {"active": True, "pin": "654321"}, t1)
-    assert c.post("/api/auth/login", {"login": "juan", "secret": "654321", "role": "driver"})[0] == 200
+    assert c.post("/api/auth/login", {"login": "juan", "secret": "483920", "role": "driver"})[0] == 401
+    c.patch(f"/api/owner/drivers/{did}", {"active": True, "pin": "724193"}, t1)
+    assert c.post("/api/auth/login", {"login": "juan", "secret": "724193", "role": "driver"})[0] == 200
     assert c.patch(f"/api/owner/drivers/{did}", {}, t1)[0] == 400
     assert c.patch(f"/api/owner/drivers/{did}", {"name": "xx"}, t2)[0] == 404
 
@@ -253,8 +253,8 @@ def test_usuario_de_chofer_unico_por_dueno_con_variantes(app):
 def test_asignacion_de_unidades_por_el_dueno(world):
     c = world.c
     u2 = c.post("/api/owner/units", {"label": "Unidad 2", "route": "Ruta 52"}, world.otok)[1]
-    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "1234"}, world.otok)[1]
-    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "1234", "role": "driver"})[1]["token"]
+    d2 = c.post("/api/owner/drivers", {"name": "Pedro", "login": "pedro", "pin": "483920"}, world.otok)[1]
+    d2tok = c.post("/api/auth/login", {"login": d2["login"], "secret": "483920", "role": "driver"})[1]["token"]
     assert c.get("/api/driver/assignment", world.dtok)[1] == {"mode": "driver_choice", "unit": None}
     assert len(c.get("/api/driver/units", world.dtok)[1]["units"]) == 2
     assert c.put("/api/owner/assignment-mode", {"mode": "owner_assigns"}, world.otok)[1]["assignmentMode"] == "owner_assigns"

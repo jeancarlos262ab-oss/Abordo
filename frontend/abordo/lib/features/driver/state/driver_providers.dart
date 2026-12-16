@@ -54,6 +54,7 @@ class ShiftController extends AutoDisposeAsyncNotifier<ShiftState> {
 
   @override
   Future<ShiftState> build() async {
+    ref.watch(userIdProvider); // al cambiar de modo (demo / dinero real) se vuelve a pedir el turno de ese modo
     ref.onDispose(() {
       _timer?.cancel();
       _stopGps();

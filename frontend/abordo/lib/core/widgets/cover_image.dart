@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../state/dark_background.dart';
 import '../services/weather_service.dart';
 import '../state/weather_controller.dart';
 import '../theme/app_colors.dart';
@@ -159,6 +160,7 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
     _from = _to = CoverScene.at(_now, weather: _weather);
     _morph.value = 1;
     WidgetsBinding.instance.addObserver(this);
+    darkBackground.addListener(_snap); // al activar o quitar el modo oscuro, todo cambia al instante
     _startClock();
     _loadClouds();
     _loadPlants();
@@ -220,6 +222,16 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
     return _cache = CoverScene.lerp(_from, _to, Curves.easeInOutCubic.transform(v));
   }
 
+  /// Cambio de modo claro/oscuro: la escena nueva se ve de golpe, sin transición.
+  void _snap() {
+    if (!mounted) return;
+    _from = _to = CoverScene.at(_now, weather: _weather);
+    _cacheV = -1;
+    _cache = null;
+    _morph.value = 0; // fuerza el repintado aunque la animación ya estuviera quieta
+    _morph.value = 1;
+  }
+
   void _refresh() {
     if (!mounted) return;
     final next = CoverScene.at(_now, weather: _weather);
@@ -240,6 +252,7 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
   @override
   void dispose() {
     _clock?.cancel();
+    darkBackground.removeListener(_snap);
     WidgetsBinding.instance.removeObserver(this);
     _morph.dispose();
     _ambient.dispose();
@@ -290,7 +303,7 @@ class _LiveCoverState extends ConsumerState<_LiveCover> with TickerProviderState
                         children: [
                           Positioned(
                             right: c.maxWidth * .04,
-                            bottom: c.maxHeight * (widget.compact ? .06 : .07),
+                            bottom: c.maxHeight * (widget.compact ? .004 : -.012),
                             child: BusImage.city(width: busW, scene: _current, repaint: repaint),
                           ),
                         ],

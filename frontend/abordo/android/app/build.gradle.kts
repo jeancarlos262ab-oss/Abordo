@@ -34,6 +34,10 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 renombraba y recortaba clases de ML Kit/CameraX y el escáner fallaba solo en release
+            // ("Attempt to invoke virtual method ... on a null object reference"). Sin recorte funciona.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

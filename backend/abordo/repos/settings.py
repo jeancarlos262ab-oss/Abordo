@@ -6,7 +6,10 @@ from ..errors import AppError, UniqueViolation
 
 _DEFAULTS = {"businessName": "", "clabe": "", "peyKeyEnc": None, "peySecretEnc": None, "peyKeyHint": "", "peyKeyFp": None,
              "credRev": 0, "verifiedAt": None, "verifiedHolder": None, "verificationReason": None, "verificationCheckedAt": None,
-             "suspendedAt": None, "suspendedReason": None, "firstVerifiedAt": None, "assignmentMode": "driver_choice", "ver": 0}
+             "suspendedAt": None, "suspendedReason": None, "firstVerifiedAt": None, "assignmentMode": "driver_choice", "ver": 0,
+             # verifiedMode: con qué se verificó la llave ("demo" = simulada, "live" = pey real; None en cuentas anteriores = demo).
+             # verifyMode: modo de la última petición que guardó datos; el barrido automático reintenta en ese modo.
+             "verifiedMode": None, "verifyMode": "demo"}
 
 
 def _state(raw: dict | None, owner_id: int) -> dict:
@@ -62,26 +65,29 @@ class SettingsRepo:
                 raise
         raise AppError(409, "conflict", "Tus datos cambiaron mientras los guardábamos. Intenta de nuevo.")
 
-    def save(self, owner_id: int, business_name=None, clabe=None, pey_key_enc=None, pey_secret_enc=None, pey_key_hint=None, pey_key_fp=None):
+    def save(self, owner_id: int, business_name=None, clabe=None, pey_key_enc=None, pey_secret_enc=None, pey_key_hint=None, pey_key_fp=None,
+             verify_mode=None):
         """Guarda los campos que lleguen. Si cambia la CLABE o las llaves, la verificación se pierde en la misma operación
         (el dueño deja de poder cobrar hasta que pey valide los datos nuevos): así no se puede verificar con unas llaves y
         luego redirigir el dinero a otra cuenta."""
         def fn(cur, _exists):
             changed = (clabe is not None and clabe != cur["clabe"]) or pey_key_enc is not None or pey_secret_enc is not None
             new = dict(cur)
+            if verify_mode is not None:
+                new["verifyMode"] = verify_mode
             for k, v in (("businessName", business_name), ("clabe", clabe), ("peyKeyEnc", pey_key_enc), ("peySecretEnc", pey_secret_enc),
                          ("peyKeyHint", pey_key_hint), ("peyKeyFp", pey_key_fp)):
                 if v is not None:
                     new[k] = v
             extra = []
             if changed:
-                new.update(credRev=cur["credRev"] + 1, verifiedAt=None, verifiedHolder=None, verificationReason=None)
+                new.update(credRev=cur["credRev"] + 1, verifiedAt=None, verifiedHolder=None, verificationReason=None, verifiedMode=None)
                 if cur["verifiedAt"] and cur["peyKeyFp"]:  # libera la llave que tenía reclamada (solo la tiene quien está verificado)
                     extra.append(self.db.op_delete(*keys.key_claim(cur["peyKeyFp"])))
             return new, extra
         return self._mutate(owner_id, fn)
 
-    def record_verification(self, owner_id: int, cred_rev: int, ok: bool, holder=None, reason=None):
+    def record_verification(self, owner_id: int, cred_rev: int, ok: bool, holder=None, reason=None, mode: str = "demo"):
         """Anota el resultado de una verificación, pero solo si los datos siguen siendo los que se revisaron (`cred_rev`):
         si el dueño los cambió mientras pey respondía, el resultado ya no vale y se descarta (None).
         Lanza UniqueViolation('uq_verified_pey_key') si otra cuenta ya verificó esa llave de pey."""
@@ -92,12 +98,12 @@ class SettingsRepo:
             new = dict(cur, verificationCheckedAt=now)
             extra = []
             if ok:
-                new.update(verifiedAt=now, firstVerifiedAt=cur["firstVerifiedAt"] or now, verifiedHolder=holder, verificationReason=None)
+                new.update(verifiedAt=now, firstVerifiedAt=cur["firstVerifiedAt"] or now, verifiedHolder=holder, verificationReason=None, verifiedMode=mode)
                 if cur["peyKeyFp"]:  # una llave verificada pertenece a una sola cuenta
                     claim = {"pk": keys.key_claim(cur["peyKeyFp"])[0], "sk": "CLAIM", "ownerId": owner_id}
                     extra.append(self.db.op_put(claim, "attribute_not_exists(pk) OR ownerId = :o", values={":o": owner_id}))
             else:
-                new.update(verifiedAt=None, verifiedHolder=None, verificationReason=reason)
+                new.update(verifiedAt=None, verifiedHolder=None, verificationReason=reason, verifiedMode=None)
                 if cur["verifiedAt"] and cur["peyKeyFp"]:
                     extra.append(self.db.op_delete(*keys.key_claim(cur["peyKeyFp"])))
             return new, extra

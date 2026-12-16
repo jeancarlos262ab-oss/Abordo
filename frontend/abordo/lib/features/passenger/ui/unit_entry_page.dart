@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_tones.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_colors.dart';
@@ -67,9 +68,9 @@ class _UnitEntryPageState extends State<UnitEntryPage> {
       hero: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Busca el código\nde la unidad', style: text.headlineMedium?.copyWith(color: AppColors.ink)),
+          Text('Busca el código\nde la unidad', style: text.headlineMedium?.copyWith(color: context.inkColor)),
           const SizedBox(height: 6),
-          Text('Está junto a la puerta o cerca del chofer.', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+          Text('Está junto a la puerta o cerca del chofer.', style: text.bodyLarge?.copyWith(color: context.palette.muted)),
         ],
       ),
       child: Form(

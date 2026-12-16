@@ -1,20 +1,34 @@
-from .. import validation as v
+from .. import policy, validation as v
 from ..context import get_ctx
+from ..errors import AppError
 from ..http import Router, created, make_handler, no_content, ok
-from ..ratelimit import hit
+from ..ratelimit import check_failures, hit, record_failure
 
 router = Router()
+LOGIN_MAX_FAILS, LOGIN_WINDOW_S = 8, 15 * 60  # fallos por cuenta y ventana
 
 _cred = {"login": v.string(min=3, max=60, trim=True), "secret": v.string(min=4, max=100)}
 _login = v.obj({**_cred, "role": v.enum("owner", "driver", "passenger")})
-_register = v.obj({**_cred, "name": v.string(min=2, max=80, trim=True), "secret": v.string(min=8, max=100)})
+_register = v.obj({**_cred, "name": v.string(min=2, max=80, trim=True), "secret": v.string(min=8, max=100)},
+                  refine=lambda b: not policy.weak_password(b["secret"], b["login"]),
+                  refine_msg="Esa contraseña es muy fácil de adivinar. No uses tu usuario, repetidos ni claves comunes.")
 _avatar = v.obj({"image": v.string(max=700_000)})
 
 
 @router.route("POST", "/api/auth/login", auth=None)
 def login(req, ctx):
     hit(ctx.db, ctx.config, "login", req.source_ip, 30, 15 * 60)
-    return ok(ctx.auth.login(v.validate(_login, req.json())))
+    body = v.validate(_login, req.json())
+    # Además del tope por IP (que se esquiva cambiando de IP), un tope por CUENTA: sin él, un PIN de 4 números de un
+    # chofer se adivina probando los 10 000 desde muchas IPs.
+    who = f"{body['role']}#{body['login'].lower()}"
+    check_failures(ctx.db, ctx.config, "login-fail", who, LOGIN_MAX_FAILS, LOGIN_WINDOW_S)
+    try:
+        return ok(ctx.auth.login(body))
+    except AppError as e:
+        if e.status == 401:
+            record_failure(ctx.db, ctx.config, "login-fail", who, LOGIN_WINDOW_S)
+        raise
 
 
 @router.route("POST", "/api/auth/register-owner", auth=None)

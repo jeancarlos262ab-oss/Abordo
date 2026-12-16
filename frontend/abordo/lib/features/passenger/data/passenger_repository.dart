@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/state/paged.dart';
 import '../../../core/utils/live_bus.dart';
 import '../domain/passenger_models.dart';
 
@@ -20,7 +21,18 @@ class PassengerRepository {
 
   Future<void> unlinkAccount() => _api.delete('/passenger/account');
 
-  Future<PaymentHistory> payments() async => PaymentHistory.fromJson(await _api.get('/passenger/payments', query: {'limit': 100}));
+  /// Una página del historial de pagos (del más reciente al más antiguo). `meta` lleva lo del mes en curso
+  /// (`monthCents`, `monthCount`), que el servidor calcula sobre todos los pagos, no solo sobre la página.
+  Future<PageResult<PaymentItem>> paymentsPage(int offset, int limit) async {
+    final j = await _api.get('/passenger/payments', query: {'limit': limit, 'offset': offset});
+    final items = [for (final e in (j['payments'] as List? ?? const [])) PaymentItem.fromJson(e as Map<String, dynamic>)];
+    return PageResult(
+      items: items,
+      total: offset + items.length, // el servidor no cuenta el historial completo: solo dice si hay más
+      hasMore: (j['hasMore'] as bool?) ?? false,
+      meta: {'monthCents': (j['monthCents'] as int?) ?? 0, 'monthCount': (j['monthCount'] as int?) ?? 0},
+    );
+  }
 
   /// El viaje en curso del pasajero (pagado y sin finalizar), o null.
   Future<Charge?> activeTrip() async {

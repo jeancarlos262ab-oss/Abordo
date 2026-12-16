@@ -123,6 +123,8 @@ class _RouteMapState extends State<RouteMap> {
   bool _styleLoaded = false;
   bool _is3d = true;
   bool _located = false;
+  LatLng? _me; // última posición propia conocida (el punto azul): se usa para acercar al tocarlo
+  StreamSubscription<Position>? _meSub;
   CameraPosition? _keepCam; // cámara a conservar al cambiar de vista (el mapa se vuelve a crear)
 
   int _gen = 0; // evita que dos redibujados seguidos se mezclen
@@ -138,6 +140,7 @@ class _RouteMapState extends State<RouteMap> {
   bool get _touching => _pointers > 0;
 
   void _pointerDown(PointerDownEvent e) {
+    _bus.pauseFor(const Duration(seconds: 8)); // con los dedos encima no se redibujan los buses (el zoom va fluido)
     _pointers++;
     if (_pointers > _maxPointers) _maxPointers = _pointers;
     if (_pointers == 1) {
@@ -149,12 +152,18 @@ class _RouteMapState extends State<RouteMap> {
   void _pointerMove(PointerMoveEvent e) {
     final d = _downAt;
     if (_pointers == 1 && d != null && (e.position - d).distance > 14) _panned = true;
+    _bus.pauseFor(const Duration(seconds: 8));
   }
 
   void _pointerUp(PointerEvent e) {
     if (_pointers > 0) _pointers--;
     if (_pointers > 0) return;
     if (_followId != null && _maxPointers == 1 && _panned) setState(() => _followId = null);
+    if (_maxPointers > 1) _userRotated = true; // pellizco/giro: la cámara de seguir ya no te gira el mapa
+    // La inercia del gesto (el mapa sigue deslizándose un momento) termina sola: la cámara de seguir y el redibujado
+    // de los buses esperan a que acabe, en vez de pisarla.
+    _holdFollow(const Duration(milliseconds: 1200));
+    _bus.pauseFor(const Duration(milliseconds: 1200));
     _maxPointers = 0;
     _downAt = null;
   }
@@ -169,22 +178,57 @@ class _RouteMapState extends State<RouteMap> {
   @override
   void dispose() {
     _watchdog?.cancel();
+    _meSub?.cancel();
     _bus.dispose();
     super.dispose();
   }
 
+  // Mientras el usuario toca el mapa, o una animación de cámara (zoom al tocar un bus, botones, centrar…) sigue en
+  // marcha, la cámara de "seguir" se queda quieta. Antes seguía moviendo la cámara cada cuadro con un zoom ya viejo y
+  // eso cancelaba la animación y "regresaba" el mapa a donde estaba.
+  DateTime _holdUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _userRotated = false; // el usuario giró/pellizcó el mapa: se respeta su giro hasta que vuelva a pulsar "seguir"
+  double? _lastBearing;
+
+  void _holdFollow(Duration d) {
+    final until = DateTime.now().add(d);
+    if (until.isAfter(_holdUntil)) _holdUntil = until;
+  }
+
+  bool get _followHeld => _touching || DateTime.now().isBefore(_holdUntil);
+
+  /// Animación de cámara que la cámara de "seguir" no pisa.
+  Future<void> _animate(CameraUpdate u) async {
+    _holdFollow(const Duration(milliseconds: 1500));
+    await _map?.animateCamera(u);
+    _holdFollow(const Duration(milliseconds: 400));
+  }
+
+  static double _angleDiff(double a, double b) => (((a - b + 540) % 360) - 180).abs();
+
+  void _resetFollowRotation() {
+    _userRotated = false;
+    _lastBearing = null;
+  }
+
   /// La cámara va pegada al bus seguido (y gira para que el frente del bus apunte hacia arriba).
+  /// Solo mueve el centro (y el giro): el zoom y la inclinación son del usuario y no se tocan.
   void _onBusFrame(String id, double lat, double lng, double heading) {
-    if (_followId != id || _touching) return; // con los dedos encima (zoom, giro…) la cámara no pelea contigo
-    final cam = _map?.cameraPosition;
-    _map?.moveCamera(CameraUpdate.newCameraPosition(
-      CameraPosition(target: LatLng(lat, lng), zoom: cam?.zoom ?? 19, bearing: heading, tilt: cam?.tilt ?? _tilt),
-    ));
+    final c = _map;
+    if (c == null || _followId != id || _followHeld) return;
+    c.moveCamera(CameraUpdate.newLatLng(LatLng(lat, lng)));
+    if (_userRotated) return;
+    final last = _lastBearing;
+    if (last == null || _angleDiff(last, heading) > 1.5) {
+      _lastBearing = heading;
+      c.moveCamera(CameraUpdate.bearingTo(heading));
+    }
   }
 
   void _startFollow() {
+    _resetFollowRotation();
     final z = _map?.cameraPosition?.zoom ?? 0;
-    if (z < 18) _map?.animateCamera(CameraUpdate.zoomTo(19)); // de cerca el bus se ve a su escala real
+    if (z < 18) _animate(CameraUpdate.zoomTo(19)); // de cerca el bus se ve a su escala real
   }
 
   void _toggleFollow() {
@@ -208,7 +252,7 @@ class _RouteMapState extends State<RouteMap> {
     if (widget.routes.isEmpty) {
       final path = widget.path;
       if (path == null) return const [];
-      return [(info: null, line: path.points.map((p) => LatLng(p.lat, p.lng)).toList(), color: AppColors.rose, selected: true)];
+      return [(info: null, line: path.points.map((p) => LatLng(p.lat, p.lng)).toList(), color: AppColors.routeLine, selected: true)];
     }
     final out = <({RouteInfo? info, List<LatLng> line, Color color, bool selected})>[];
     for (var i = 0; i < widget.routes.length; i++) {
@@ -289,6 +333,26 @@ class _RouteMapState extends State<RouteMap> {
     return true;
   }
 
+  static bool _samePath(RoutePath? a, RoutePath? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null) return false;
+    final p = a.points, q = b.points;
+    if (p.length != q.length) return false;
+    for (var i = 0; i < p.length; i++) {
+      if (p[i].lat != q[i].lat || p[i].lng != q[i].lng) return false;
+    }
+    return true;
+  }
+
+  static bool _sameRoutes(List<RouteInfo> a, List<RouteInfo> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || !_samePath(a[i].path, b[i].path) || !_sameStops(a[i].stops, b[i].stops)) return false;
+    }
+    return true;
+  }
+
   /// Trazos con más puntos que esto ya vienen siguiendo las calles: se dibujan tal cual.
   static const _roadLikePoints = 60;
 
@@ -334,7 +398,9 @@ class _RouteMapState extends State<RouteMap> {
     }
     if (!_styleLoaded) return;
     _bus.update(widget.buses);
-    if (!identical(old.routes, widget.routes) || old.selectedId != widget.selectedId || old.path != widget.path || !_sameStops(old.stops, widget.stops)) {
+    // Se compara el CONTENIDO, no la instancia: cada consulta al servidor (cada pocos segundos) trae objetos nuevos con
+    // los mismos datos, y antes eso redibujaba las rutas y reencuadraba la cámara, "regresando" el mapa a cada rato.
+    if (!_sameRoutes(old.routes, widget.routes) || old.selectedId != widget.selectedId || !_samePath(old.path, widget.path) || !_sameStops(old.stops, widget.stops)) {
       _draw();
       if (_followId == null) _fit();
     }
@@ -349,41 +415,54 @@ class _RouteMapState extends State<RouteMap> {
     }
     final u = CameraUpdate.newLatLngBounds(b, left: 48, top: 56, right: 48, bottom: 48);
     if (animate) {
-      await _map?.animateCamera(u);
+      await _animate(u);
     } else {
       await _map?.moveCamera(u);
     }
     await _map?.moveCamera(CameraUpdate.tiltTo(_tilt));
   }
 
-  /// Al tocar el punto (o el bus) de una unidad, la cámara hace zoom hasta ella.
+  /// Al tocar un bus (su punto o su modelo 3D) o tu punto azul de ubicación, la cámara hace zoom hasta ahí.
   Future<void> _onMapTap(LatLng tap) async {
     final c = _map;
-    if (c == null || widget.buses.isEmpty) return;
+    if (c == null) return;
     final zoom = c.cameraPosition?.zoom ?? 13;
-    // Tolerancia de ~44 px del dedo, convertida a metros según el zoom (el punto es chico y el bus 3D de lejos también).
-    final tolM = 44 * 78271.5 * math.cos(tap.latitude * math.pi / 180) / math.pow(2, zoom);
-    LiveBus? hit;
+    final cosLat = math.cos(tap.latitude * math.pi / 180);
+    // Tolerancia de ~52 px del dedo, convertida a metros según el zoom (el punto es chico y el bus 3D de lejos también).
+    final tolM = 52 * 78271.5 * cosLat / math.pow(2, zoom);
+    LatLng? target;
     var best = tolM;
+    double distTo(double lat, double lng) {
+      final dy = (lat - tap.latitude) * 111320;
+      final dx = (lng - tap.longitude) * 111320 * cosLat;
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
     for (final b in widget.buses) {
       final shown = _bus.positionOf(b.id);
       final lat = shown?.lat ?? b.lat, lng = shown?.lng ?? b.lng;
-      final dy = (lat - tap.latitude) * 111320;
-      final dx = (lng - tap.longitude) * 111320 * math.cos(tap.latitude * math.pi / 180);
-      final d = math.sqrt(dx * dx + dy * dy);
+      final d = distTo(lat, lng);
       if (d <= best) {
         best = d;
-        hit = b;
+        target = LatLng(lat, lng);
       }
     }
-    if (hit == null) return;
-    final shown = _bus.positionOf(hit.id);
-    await c.animateCamera(CameraUpdate.newLatLngZoom(LatLng(shown?.lat ?? hit.lat, shown?.lng ?? hit.lng), 18));
+    // Mi ubicación (el punto azul), si está activada.
+    final me = _located ? _me : null;
+    if (me != null) {
+      final d = distTo(me.latitude, me.longitude);
+      if (d <= best) {
+        best = d;
+        target = me;
+      }
+    }
+    if (target == null) return;
+    await _animate(CameraUpdate.newLatLngZoom(target, math.max(zoom, 18.0)));
   }
 
   Future<void> _toggle3d() async {
     setState(() => _is3d = !_is3d);
-    await _map?.animateCamera(CameraUpdate.tiltTo(_tilt));
+    await _animate(CameraUpdate.tiltTo(_tilt));
   }
 
   Future<void> _goToMe() async {
@@ -395,8 +474,11 @@ class _RouteMapState extends State<RouteMap> {
         return;
       }
       setState(() => _located = true); // muestra el punto azul
+      _meSub ??= Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5))
+          .listen((p) => _me = LatLng(p.latitude, p.longitude), onError: (_) {});
       final pos = await Geolocator.getCurrentPosition();
-      await _map?.animateCamera(CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 16));
+      _me = LatLng(pos.latitude, pos.longitude);
+      await _animate(CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 16));
     } catch (_) {
       if (mounted) showMessage(context, 'No pudimos obtener tu ubicación.', error: true);
     }
@@ -541,7 +623,10 @@ class _RouteMapState extends State<RouteMap> {
                     const SizedBox(height: 8),
                     MapButton(label: _is3d ? 'Cambiar a 2D' : 'Cambiar a 3D', active: _is3d, onTap: _toggle3d, text: _is3d ? '3D' : '2D'),
                     const SizedBox(height: 8),
-                    MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () => _map?.animateCamera(CameraUpdate.bearingTo(0))),
+                    MapButton(icon: Icons.explore_outlined, label: 'Orientar al norte', onTap: () {
+                      _userRotated = true; // orientado al norte a propósito: la cámara de seguir no lo gira
+                      _animate(CameraUpdate.bearingTo(0));
+                    }),
                     const SizedBox(height: 8),
                     MapButton(
                       icon: Icons.route_outlined,
@@ -558,9 +643,9 @@ class _RouteMapState extends State<RouteMap> {
                     const SizedBox(height: 8),
                     MapButton(icon: Icons.my_location, label: 'Mi ubicación', active: _located, onTap: _goToMe),
                     const SizedBox(height: 8),
-                    MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _map?.animateCamera(CameraUpdate.zoomIn())),
+                    MapButton(icon: Icons.add, label: 'Acercar', onTap: () => _animate(CameraUpdate.zoomIn())),
                     const SizedBox(height: 8),
-                    MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _map?.animateCamera(CameraUpdate.zoomOut())),
+                    MapButton(icon: Icons.remove, label: 'Alejar', onTap: () => _animate(CameraUpdate.zoomOut())),
                   ],
                 ),
               ),
@@ -694,7 +779,7 @@ class MapKindTile extends StatelessWidget {
                     width: 20,
                     height: 20,
                     margin: const EdgeInsets.only(left: 4),
-                    decoration: const BoxDecoration(color: AppColors.roseButton, shape: BoxShape.circle),
+                    decoration: BoxDecoration(color: AppColors.roseButton, shape: BoxShape.circle),
                     child: const Icon(Icons.check_rounded, size: 14, color: AppColors.ink),
                   ),
               ],
@@ -754,7 +839,7 @@ class _SwatchPainter extends CustomPainter {
       canvas.drawLine(Offset(w * .55, -2), Offset(w * .4, h + 2), line(Colors.white, 4));
     }
     // La ruta de ABORDO, en rosa, sobre todas las vistas.
-    canvas.drawPath(Path()..moveTo(w * .12, h * .86)..quadraticBezierTo(w * .5, h * .7, w * .88, h * .16), line(AppColors.rose, 3));
+    canvas.drawPath(Path()..moveTo(w * .12, h * .86)..quadraticBezierTo(w * .5, h * .7, w * .88, h * .16), line(AppColors.routeLine, 3));
     canvas.drawCircle(Offset(w * .88, h * .16), 3, Paint()..color = AppColors.ink);
   }
 
@@ -1028,7 +1113,7 @@ class _RouteCard extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(child: Text(route.name, style: text.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis)),
             Text(
-              live > 0 ? '$live en vivo · ${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}' : '${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}',
+              live > 0 ? '$live en ruta, ${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}' : '${route.units} ${route.units == 1 ? 'unidad' : 'unidades'}',
               style: text.bodySmall?.copyWith(color: p.muted),
             ),
           ]),
@@ -1037,7 +1122,7 @@ class _RouteCard extends StatelessWidget {
             Text('${nameOf(0, 'Inicio')}  →  ${nameOf(stops.length - 1, 'Fin')}', style: text.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
             if (stops.length > 2)
               Text(
-                '${stops.length - 2} ${stops.length - 2 == 1 ? 'parada' : 'paradas'}: ${[for (var i = 1; i < stops.length - 1; i++) nameOf(i, 'Parada $i')].join(' · ')}',
+                '${stops.length - 2} ${stops.length - 2 == 1 ? 'parada' : 'paradas'}: ${[for (var i = 1; i < stops.length - 1; i++) nameOf(i, 'Parada $i')].join(', ')}',
                 style: text.bodySmall?.copyWith(color: p.muted),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,

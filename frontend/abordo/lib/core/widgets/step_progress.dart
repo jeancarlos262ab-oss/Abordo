@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_icons.dart';
+import '../theme/app_tones.dart';
 
 /// Pasos del pago (Código → Confirmar → Pagar). `current` 1..3; con 4 todos quedan completos.
 /// Pensada para ir sobre el hero oscuro.
@@ -28,7 +29,7 @@ class StepProgress extends StatelessWidget {
                   child: Container(
                     height: 4,
                     decoration: BoxDecoration(
-                      color: i < current ? AppColors.ink : Colors.black.withOpacity(.08),
+                      color: i < current ? context.buttonBg : context.inkAt(.08),
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -65,13 +66,13 @@ class _Dot extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: filled ? AppColors.ink : Colors.black.withOpacity(.08),
-        boxShadow: state == _S.now ? [BoxShadow(color: Colors.black.withOpacity(.08), spreadRadius: 5)] : null,
+        color: filled ? context.buttonBg : context.inkAt(.08),
+        boxShadow: state == _S.now ? [BoxShadow(color: context.inkAt(.08), spreadRadius: 5)] : null,
       ),
       child: Icon(
         state == _S.done ? AppIcons.check : icon,
         size: 24,
-        color: state == _S.done ? AppColors.rose : (filled ? AppColors.rose : AppColors.graphite),
+        color: context.isDarkTheme ? (filled ? context.buttonFg : context.palette.muted) : (state == _S.done ? AppColors.rose : (filled ? AppColors.rose : AppColors.graphite)),
       ),
     );
   }

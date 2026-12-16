@@ -19,6 +19,25 @@ class OwnerVerification {
   bool get suspended => status == 'suspended';
 }
 
+/// Resultado de comprobar si la llave de pey ya puede cobrar con CoDi (pey no tiene un estado que consultar: el servidor lo prueba).
+class CodiCheck {
+  const CodiCheck({required this.status, required this.message});
+
+  factory CodiCheck.fromJson(Map<String, dynamic> j) =>
+      CodiCheck(status: (j['status'] as String?) ?? 'unknown', message: (j['message'] as String?) ?? 'No pudimos comprobarlo. Intenta de nuevo.');
+
+  /// `ready`, `codi_not_enabled`, `no_bank_account`, `invalid_credentials`, `no_key`, `demo` o `unknown` (pey no respondió).
+  final String status;
+
+  /// Qué pasa y qué hacer, en palabras sencillas (viene del servidor).
+  final String message;
+
+  bool get ready => status == 'ready';
+
+  /// Solo `unknown` y `demo` no son un problema de la cuenta del dueño: no se pintan como error.
+  bool get neutral => status == 'unknown' || status == 'demo';
+}
+
 class OwnerSettings {
   const OwnerSettings({
     required this.businessName,
@@ -194,7 +213,6 @@ class LiveShift {
   /// Dónde va (null si el teléfono del chofer aún no manda ubicación).
   final LiveBus? bus;
 
-  bool get hasGps => bus != null;
   bool get offRoute => bus?.offRoute ?? false;
   bool get noSignal => bus?.stale ?? false;
 }
@@ -287,11 +305,15 @@ class HistoryItem {
 }
 
 class History {
-  const History({required this.total, required this.items});
+  const History({required this.total, required this.items, this.hasMore = false});
 
-  factory History.fromJson(Map<String, dynamic> j) =>
-      History(total: j['total'] as int, items: [for (final i in j['items'] as List) HistoryItem.fromJson(i as Map<String, dynamic>)]);
+  factory History.fromJson(Map<String, dynamic> j) => History(
+        total: j['total'] as int,
+        hasMore: (j['hasMore'] as bool?) ?? false,
+        items: [for (final i in j['items'] as List) HistoryItem.fromJson(i as Map<String, dynamic>)],
+      );
 
   final int total;
+  final bool hasMore;
   final List<HistoryItem> items;
 }

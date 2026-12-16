@@ -1,8 +1,11 @@
+import logging
 import uuid
 from datetime import timedelta
 
 from .. import clock
 from ..errors import AppError, not_found
+
+log = logging.getLogger("abordo")
 
 
 def charge_view(c, unit, route):
@@ -15,7 +18,8 @@ def charge_view(c, unit, route):
             "stops": route["stops"] if route else None,
             "qrPayload": c["qrPayload"], "paymentLink": c["payLink"], "expiresAt": c["expiresAt"], "paidAt": c["paidAt"],
             "tripFinishedAt": c["tripFinishedAt"],  # None + status 'paid' = viaje en curso
-            "tripEndReason": c["tripEndReason"]}   # 'driver_shift_ended' = el chofer terminó su turno
+            "tripEndReason": c["tripEndReason"],   # 'driver_shift_ended' = el chofer terminó su turno
+            "mode": c["mode"]}                      # 'demo' = simulado, sin dinero · 'live' = dinero real por CoDi
 
 
 def _is_uuid(x) -> bool:
@@ -38,13 +42,19 @@ class ChargeService:
     def _refresh(self, c):
         """Sincroniza el estado con pey (plan B del webhook) y vence cobros viejos. "Pagado" solo si pey lo confirma."""
         is_open = c["status"] == "pending"
-        late = (self.pey.reconciles_expired and c["status"] == "expired"
+        try:
+            client = self.pey.get(c["mode"])  # el cobro se consulta con el mismo modo con que se creó
+        except AppError:
+            client = None  # el servidor ya no ofrece ese modo: se queda con el último estado conocido
+        late = (client is not None and client.reconciles_expired and c["status"] == "expired"
                 and clock.now() < clock.parse_iso(c["expiresAt"]) + timedelta(seconds=self.late_grace_s))
         if not is_open and not late:
             return c
         try:
+            if client is None:
+                raise AppError(409, "mode_unavailable", "Modo no disponible.")
             creds = self.owners.get_pey_credentials(c["ownerId"])
-            status = self.pey.get_charge(creds, c["peyRef"], c["amountCents"])["status"]
+            status = client.get_charge(creds, c["peyRef"], c["amountCents"])["status"]
             if status == "paid":
                 return self.charges.pay(c["id"])
             if is_open and status in ("failed", "expired"):
@@ -55,14 +65,16 @@ class ChargeService:
             return c
         return self.charges.set_status(c["id"], "expired") if c["expiresAt"] < clock.now_iso() else c
 
-    def create(self, unit_code: str, payer_phone=None, passenger_id=None):
+    def create(self, unit_code: str, payer_phone=None, passenger_id=None, mode: str = "demo"):
         unit = self.units.find_by_code(unit_code)
         if not unit or not unit["active"]:
             raise not_found("Esa unidad no existe o no está disponible.")
         if unit["suspended"]:
             raise AppError(409, "unit_suspended", "Esta unidad está en revisión por reportes de pasajeros. Paga en efectivo con el chofer.")
         settings = self.owners.get_settings(unit["ownerId"])
-        if not self.owners.can_charge_with(settings):
+        if not self.owners.can_charge_with(settings, mode):
+            log.warning("unit_not_ready: unidad=%s modo=%s clabe=%s llave=%s verificada=%s verifiedMode=%s suspendida=%s", unit["id"], mode,
+                        bool(settings["clabe"]), bool(settings["peyKeyEnc"]), bool(settings["verifiedAt"]), settings["verifiedMode"], bool(settings["suspendedAt"]))
             raise AppError(409, "unit_not_ready", "Esta unidad todavía no puede recibir pagos con CoDi.")
         # Sin chofer en ruta no hay a quién pagarle: solo se paga con un turno abierto en la unidad.
         shift = self.shifts.find_open_by_unit(unit["id"])
@@ -73,11 +85,11 @@ class ChargeService:
             payer_phone = self.passengers.linked_phone(passenger_id)
         cid = str(uuid.uuid4())
         expires_at = clock.plus(self.config.charge_ttl_s)
-        r = self.pey.create_charge(credentials=self.owners.credentials_of(settings), clabe=settings["clabe"], amount_cents=unit["fareCents"],
+        r = self.pey.get(mode).create_charge(credentials=self.owners.credentials_of(settings), clabe=settings["clabe"], amount_cents=unit["fareCents"],
                                    concept=f"Pasaje {unit['label']} {unit['route']}", reference=cid, payer_phone=payer_phone, expires_at=expires_at)
         saved = self.charges.insert({"id": cid, "ownerId": unit["ownerId"], "unitId": unit["id"], "shiftId": shift["id"], "driverId": shift["driverId"],
                                      "amountCents": unit["fareCents"], "peyRef": r["peyRef"], "qrPayload": r["qrPayload"], "payLink": r["payLink"],
-                                     "expiresAt": expires_at, "passengerId": passenger_id})
+                                     "expiresAt": expires_at, "passengerId": passenger_id, "mode": mode})
         return charge_view(saved, unit, self._route_of(unit))
 
     def get_public(self, cid: str):
@@ -87,9 +99,9 @@ class ChargeService:
         unit = self.units.find_by_id(c["unitId"])
         return charge_view(self._refresh(c), unit, self._route_of(unit))
 
-    def active_trip(self, passenger_id: int):
+    def active_trip(self, passenger_id: int, mode: str = "demo"):
         """Pasajero con cuenta: el viaje que sigue en curso (pagado y sin finalizar), o None."""
-        c = self.charges.active_trip_for_passenger(passenger_id)
+        c = self.charges.active_trip_for_passenger(passenger_id, mode=mode)
         if not c:
             return None
         unit = self.units.find_by_id(c["unitId"])

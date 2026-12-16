@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 /// Gráfica de línea suave con relleno plano translúcido y punto final (la del panel de la landing).
 /// Sin dependencias externas. Toma el color primario del tema (rosa dentro del hero).
 class Sparkline extends StatelessWidget {
-  const Sparkline({super.key, required this.values, this.height = 96, this.semanticLabel, this.color});
+  const Sparkline({super.key, required this.values, this.height = 96, this.semanticLabel, this.color, this.grid = true});
   final List<double> values;
   final double height;
   final String? semanticLabel;
   final Color? color;
+
+  /// Guías horizontales tenues detrás de la curva.
+  final bool grid;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +22,7 @@ class Sparkline extends StatelessWidget {
         child: SizedBox(
           height: height,
           width: double.infinity,
-          child: CustomPaint(painter: _SparklinePainter(values, c)),
+          child: CustomPaint(painter: _SparklinePainter(values, c, grid)),
         ),
       ),
     );
@@ -27,9 +30,10 @@ class Sparkline extends StatelessWidget {
 }
 
 class _SparklinePainter extends CustomPainter {
-  _SparklinePainter(this.values, this.color);
+  _SparklinePainter(this.values, this.color, this.grid);
   final List<double> values;
   final Color color;
+  final bool grid;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -44,12 +48,14 @@ class _SparklinePainter extends CustomPainter {
     Offset at(int i) => Offset(padX + w * i / (values.length - 1), padTop + h - h * (values[i] / span));
 
     // Guías horizontales muy tenues.
-    final grid = Paint()
+    final gridPaint = Paint()
       ..color = color.withOpacity(.12)
       ..strokeWidth = 1;
-    for (var g = 0; g < 3; g++) {
-      final y = padTop + h * g / 2;
-      canvas.drawLine(Offset(padX, y), Offset(size.width - padX, y), grid);
+    if (grid) {
+      for (var g = 0; g < 3; g++) {
+        final y = padTop + h * g / 2;
+        canvas.drawLine(Offset(padX, y), Offset(size.width - padX, y), gridPaint);
+      }
     }
 
     // Curva suave: cada tramo es una cúbica con puntos de control a la mitad.
@@ -87,5 +93,5 @@ class _SparklinePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SparklinePainter old) => old.values != values || old.color != color;
+  bool shouldRepaint(_SparklinePainter old) => old.values != values || old.color != color || old.grid != grid;
 }

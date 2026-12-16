@@ -13,11 +13,13 @@ import '../../../core/services/road_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/map_after_transition.dart';
 import '../../../core/utils/route_info.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/dialogs.dart';
 import '../../../core/widgets/route_map.dart' show MapButton, MapKind, MapLoader, pickMapKind;
 import '../state/owner_providers.dart';
+import '../../../core/theme/app_tones.dart';
 
 /// Pantalla donde el dueño traza su ruta tocando el mapa: el **primer punto es el inicio**, el **último el fin**
 /// y los de en medio son las **paradas**. Devuelve la [RouteInfo] guardada (o null si se cierra sin guardar).
@@ -37,11 +39,11 @@ class RouteEditorPage extends ConsumerStatefulWidget {
   ConsumerState<RouteEditorPage> createState() => _RouteEditorPageState();
 }
 
-class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
+class _RouteEditorPageState extends ConsumerState<RouteEditorPage> with MapAfterTransition<RouteEditorPage> {
   static const _maxPoints = 60;
   static const _mexico = LatLng(23.6345, -102.5528);
   /// Mismo color que el recorrido en el mapa del pasajero.
-  static final _color = RouteInfo.hex(AppColors.rose);
+  static final _color = RouteInfo.hex(AppColors.brandPink);
   static const _tilt3d = 60.0;
 
   /// Si la calle más cercana está más lejos que esto, se rechaza el toque (p. ej. en medio del campo o del mar).
@@ -67,7 +69,6 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   bool _failed = false;
   Timer? _watchdog;
   bool _styleLoaded = false;
-  bool _mapOn = false; // el mapa nativo se crea al terminar la transición de entrada
   bool _ready = false;
   bool _busy = false;
   bool _located = false;
@@ -75,37 +76,12 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
   bool _is3d = false; // como en el mapa del pasajero se puede inclinar; empieza plano para marcar con precisión
   double get _tilt => _is3d ? _tilt3d : 0;
   int _gen = 0;
-  Animation<double>? _anim;
 
   bool get _editing => widget.route != null;
 
   @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_mapOn || _anim != null) return;
-    final a = ModalRoute.of(context)?.animation;
-    if (a == null || a.status == AnimationStatus.completed) {
-      _mapOn = true;
-    } else {
-      _anim = a..addStatusListener(_onAnim);
-    }
-  }
-
-  void _onAnim(AnimationStatus s) {
-    if (s != AnimationStatus.completed) return;
-    _anim?.removeStatusListener(_onAnim);
-    if (mounted) setState(() => _mapOn = true);
-  }
-
-  @override
   void dispose() {
     _watchdog?.cancel();
-    _anim?.removeStatusListener(_onAnim);
     _name.dispose();
     super.dispose();
   }
@@ -441,7 +417,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: p.field),
-                if (_mapOn && !_failed)
+                if (mapOn && !_failed)
                   MapLibreMap(
                     key: ValueKey('${_kind.name}-$_attempt'),
                     styleString: _kind.style,
@@ -490,7 +466,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                             IconButton(
                               onPressed: () => Navigator.of(context).maybePop(),
                               tooltip: 'Regresar',
-                              style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                              style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: context.inkColor, fixedSize: const Size.square(48)),
                               icon: const Icon(AppIcons.back, size: 24),
                             ),
                             Expanded(
@@ -498,7 +474,7 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                                 controller: _name,
                                 maxLength: 40,
                                 textCapitalization: TextCapitalization.sentences,
-                                style: text.titleMedium?.copyWith(color: AppColors.ink),
+                                style: text.titleMedium?.copyWith(color: context.inkColor),
                                 decoration: InputDecoration(
                                   counterText: '',
                                   hintText: 'Nombre de la ruta (Ruta 52)',
@@ -514,11 +490,11 @@ class _RouteEditorPageState extends ConsumerState<RouteEditorPage> {
                               IconButton(
                                 onPressed: _busy ? null : _delete,
                                 tooltip: 'Eliminar ruta',
-                                style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink, fixedSize: const Size.square(48)),
+                                style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: context.inkColor, fixedSize: const Size.square(48)),
                                 icon: const Icon(AppIcons.trash, size: 22),
                               ),
                             // Esquina superior derecha: girador negro mientras carga el mapa o se ajustan los puntos a la calle.
-                            SizedBox(width: 52, child: (!_mapOn || !_ready || _working > 0) ? const Center(child: MapLoader()) : null),
+                            SizedBox(width: 52, child: (!mapOn || !_ready || _working > 0) ? const Center(child: MapLoader()) : null),
                           ],
                         ),
                       ),
@@ -622,9 +598,9 @@ class _MiniAction extends StatelessWidget {
         label: label,
         excludeSemantics: true,
         child: Material(
-          color: AppColors.ink.withOpacity(onTap == null ? .25 : 1),
+          color: context.buttonBg.withOpacity(onTap == null ? .25 : 1),
           shape: const CircleBorder(),
-          child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 48, height: 48, child: Icon(icon, size: 22, color: Colors.white))),
+          child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: SizedBox(width: 48, height: 48, child: Icon(icon, size: 22, color: context.buttonFg))),
         ),
       );
 }
@@ -671,7 +647,7 @@ class _PointRow extends StatelessWidget {
               child: Text.rich(
                 TextSpan(children: [
                   TextSpan(text: label, style: text.titleSmall),
-                  TextSpan(text: name.isEmpty ? '  · toca para ponerle nombre' : '  · $name', style: text.bodyMedium?.copyWith(color: p.muted)),
+                  TextSpan(text: name.isEmpty ? '  (toca para ponerle nombre)' : '  $name', style: text.bodyMedium?.copyWith(color: p.muted)),
                 ]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

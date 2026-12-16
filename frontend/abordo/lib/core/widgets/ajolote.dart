@@ -158,9 +158,9 @@ class _AjolotePainter extends CustomPainter {
   final _Mood mood;
   final double look;
 
-  static const _head = AppColors.pink;
-  static const _gill = AppColors.pinkDeep;
-  static const _gillTip = AppColors.rose;
+  static const _head = AppColors.brandPink;
+  static const _gill = AppColors.brandPinkDeep;
+  static const _gillTip = AppColors.brandPink;
   static const _belly = Color(0xFFFFE3EE);
 
   @override

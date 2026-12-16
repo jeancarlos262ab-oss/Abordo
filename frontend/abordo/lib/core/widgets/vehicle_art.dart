@@ -111,7 +111,7 @@ class _VehiclePainter extends CustomPainter {
     c.drawRect(
       const Rect.fromLTWH(6, 55, 188, 15),
       Paint()
-        ..shader = LinearGradient(colors: [_tone(AppColors.rose), _tone(AppColors.roseLight)]).createShader(const Rect.fromLTWH(6, 55, 188, 15)),
+        ..shader = LinearGradient(colors: [_tone(AppColors.brandPink), _tone(AppColors.brandRoseLight)]).createShader(const Rect.fromLTWH(6, 55, 188, 15)),
     );
     c.drawRect(const Rect.fromLTWH(6, 60, 188, 1.6), f..color = _tone(Colors.white).withOpacity(.85));
     // Faldón oscuro.
@@ -187,7 +187,7 @@ class _VehiclePainter extends CustomPainter {
     c.drawPath(path, f..color = Colors.white);
     c.save();
     c.clipPath(path);
-    c.drawRect(const Rect.fromLTWH(0, 56, 200, 9), f..color = AppColors.rose);
+    c.drawRect(const Rect.fromLTWH(0, 56, 200, 9), f..color = AppColors.brandPink);
     c.restore();
     for (var i = 0; i < 3; i++) {
       c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(20 + i * 36.0, 27, 30, 20), const Radius.circular(5)), f..color = _glass);
@@ -200,7 +200,7 @@ class _VehiclePainter extends CustomPainter {
       ..lineTo(128, 47)
       ..close();
     c.drawPath(windshield, f..color = _glass);
-    c.drawCircle(const Offset(187, 62), 3.2, f..color = AppColors.roseLight);
+    c.drawCircle(const Offset(187, 62), 3.2, f..color = AppColors.brandRoseLight);
     _wheel(c, f, 46, 76, 12);
     _wheel(c, f, 152, 76, 12);
   }
@@ -219,7 +219,7 @@ class _VehiclePainter extends CustomPainter {
     c.drawRRect(body, f..color = Colors.white);
     c.save();
     c.clipRRect(body);
-    c.drawRect(const Rect.fromLTWH(10, 58, 180, 7), f..color = AppColors.rose);
+    c.drawRect(const Rect.fromLTWH(10, 58, 180, 7), f..color = AppColors.brandPink);
     c.restore();
     // Ventanas.
     final w1 = Path()
@@ -236,8 +236,8 @@ class _VehiclePainter extends CustomPainter {
       ..close();
     c.drawPath(w1, f..color = _glass);
     c.drawPath(w2, f..color = _glass);
-    c.drawCircle(const Offset(184, 52), 3.4, f..color = AppColors.roseLight);
-    c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(10, 50, 4, 7), const Radius.circular(2)), f..color = AppColors.rose);
+    c.drawCircle(const Offset(184, 52), 3.4, f..color = AppColors.brandRoseLight);
+    c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(10, 50, 4, 7), const Radius.circular(2)), f..color = AppColors.brandPink);
     _wheel(c, f, 48, 76, 12);
     _wheel(c, f, 152, 76, 12);
   }

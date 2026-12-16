@@ -61,10 +61,10 @@ class AbordoStack(Stack):
         keep = RemovalPolicy.RETAIN if prod else RemovalPolicy.DESTROY
         pey_mode = str(ctx("peyMode", "mock"))
         ttl_s = int(ctx("chargeTtlSeconds", 360))
-        if pey_mode not in ("mock", "live"):
-            raise ValueError("peyMode debe ser mock o live")
-        if pey_mode == "live" and ttl_s < 360:
-            raise ValueError("Con peyMode=live, chargeTtlSeconds debe ser al menos 360 (vigencia mínima que acepta pey).")
+        if pey_mode not in ("mock", "live", "both"):
+            raise ValueError("peyMode debe ser mock (solo demo), live (solo dinero real) o both (la app elige con su botón)")
+        if pey_mode in ("live", "both") and ttl_s < 360:
+            raise ValueError("Con peyMode=live o both, chargeTtlSeconds debe ser al menos 360 (vigencia mínima que acepta pey).")
         Tags.of(self).add("app", "abordo")
         Tags.of(self).add("stage", stage)
 
@@ -116,7 +116,8 @@ class AbordoStack(Stack):
             "PUBLIC_BASE_URL": str(ctx("publicBaseUrl")), "PEY_MODE": pey_mode, "PEY_HOLDER_CHECK": str(ctx("peyHolderCheck", "skip")),
             "PEY_API_BASE_URL": str(ctx("peyApiBaseUrl", "https://api.pey.mx")), "PEY_MOCK_PAY_DELAY_SECONDS": str(ctx("peyMockPayDelaySeconds", 6)),
             "CHARGE_TTL_SECONDS": str(ttl_s), "DEFAULT_FARE_CENTS": str(ctx("defaultFareCents", 1200)), "JWT_EXPIRES_IN": str(ctx("jwtExpiresIn", "7d")),
-            "RATE_LIMITS": "on" if ctx("rateLimits", prod) in (True, "true", "on") else "off",
+            "RATE_LIMITS": "on" if ctx("rateLimits", True) in (True, "true", "on") else "off",
+            "BCRYPT_ROUNDS": str(ctx("bcryptRounds", 12)),
             "POWERTOOLS_LOG_LEVEL": "INFO",
         }
         for ctx_key, env_key in (("trustMinReports", "TRUST_MIN_REPORTS"), ("trustReportRatio", "TRUST_REPORT_RATIO"), ("trustWindowDays", "TRUST_WINDOW_DAYS"),
@@ -152,13 +153,15 @@ class AbordoStack(Stack):
         sweep = function("verify-sweep", "abordo.handlers.verify_sweep.handler", memory=512, timeout=120, kms_access="decrypt")
 
         # --- API Gateway (HTTP API) --------------------------------------------------------------------------------------
-        origins = [o.strip() for o in str(ctx("corsOrigin", "*")).split(",") if o.strip()]
+        # La app móvil no usa CORS. Por defecto NO se abre a ningún navegador; para una versión web:
+        #   cdk deploy -c corsOrigin=https://mi-dominio.mx   (varios, separados por coma; "*" ya no es el valor por defecto)
+        origins = [o.strip() for o in str(ctx("corsOrigin", "")).split(",") if o.strip()]
         api = apigw.HttpApi(
             self, "Api", api_name=f"abordo-{stage}", create_default_stage=False,
             cors_preflight=apigw.CorsPreflightOptions(
-                allow_origins=origins, allow_headers=["authorization", "content-type"], max_age=Duration.hours(1),
+                allow_origins=origins, allow_headers=["authorization", "content-type", "x-abordo-mode"], max_age=Duration.hours(1),
                 allow_methods=[apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST, apigw.CorsHttpMethod.PUT, apigw.CorsHttpMethod.PATCH,
-                               apigw.CorsHttpMethod.DELETE, apigw.CorsHttpMethod.OPTIONS]),
+                               apigw.CorsHttpMethod.DELETE, apigw.CorsHttpMethod.OPTIONS]) if origins else None,
         )
         access_logs = logs.LogGroup(self, "ApiAccessLogs", retention=logs.RetentionDays.ONE_MONTH, removal_policy=RemovalPolicy.DESTROY)
         stage_res = apigw.HttpStage(

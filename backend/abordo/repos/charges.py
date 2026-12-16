@@ -14,7 +14,8 @@ def to_charge(it: dict | None) -> dict | None:
     return {"id": it["id"], "ownerId": it["ownerId"], "unitId": it["unitId"], "shiftId": g("shiftId"), "driverId": g("driverId"),
             "passengerId": g("passengerId"), "amountCents": it["amountCents"], "status": it["status"], "peyRef": g("peyRef"),
             "qrPayload": g("qrPayload"), "payLink": g("payLink"), "createdAt": it["createdAt"], "expiresAt": it["expiresAt"],
-            "paidAt": g("paidAt"), "paidSeq": g("paidSeq"), "tripFinishedAt": g("tripFinishedAt"), "tripEndReason": g("tripEndReason")}
+            "paidAt": g("paidAt"), "paidSeq": g("paidSeq"), "tripFinishedAt": g("tripFinishedAt"), "tripEndReason": g("tripEndReason"),
+            "mode": g("mode", "demo")}  # los cobros anteriores a los dos modos eran todos de demo
 
 
 def trip_status(status: str, paid_at: str | None, finished_at: str | None) -> str | None:
@@ -27,9 +28,15 @@ def trip_status(status: str, paid_at: str | None, finished_at: str | None) -> st
 _ST = {"#st": "status"}
 
 
+def _is_mode(row: dict, mode: str | None) -> bool:
+    """Demo y dinero real viven en la misma tabla pero NUNCA se mezclan en listas ni totales. `mode=None` = todos."""
+    return mode is None or row.get("mode", "demo") == mode
+
+
 class ChargesRepo:
-    def __init__(self, db: Table, trust_window_days: int = 14):
-        self.db, self.window_days = db, trust_window_days
+    def __init__(self, db: Table, trust_window_days: int = 14, demo_in_trust: bool = True):
+        # Con los dos modos activos, los cobros de demo no cuentan para suspender unidades (ni como pagos ni como reportes).
+        self.db, self.window_days, self.demo_in_trust = db, trust_window_days, demo_in_trust
 
     def find_by_id(self, cid: str):
         return to_charge(self.db.get(*keys.charge(cid)))
@@ -43,7 +50,7 @@ class ChargesRepo:
         item = {"pk": keys.charge(c["id"])[0], "sk": "META", "entity": "CHARGE", "id": c["id"], "ownerId": c["ownerId"], "unitId": c["unitId"],
                 "shiftId": c.get("shiftId"), "driverId": c.get("driverId"), "passengerId": c.get("passengerId"), "amountCents": c["amountCents"],
                 "status": "pending", "peyRef": c.get("peyRef"), "qrPayload": c.get("qrPayload"), "payLink": c.get("payLink"),
-                "createdAt": now, "expiresAt": c["expiresAt"]}
+                "createdAt": now, "expiresAt": c["expiresAt"], "mode": c.get("mode", "demo")}
         if c.get("passengerId") is not None:  # historial del pasajero (gsi2)
             item.update(gsi2pk=f"PAX#{c['passengerId']}", gsi2sk=f"{now}#{c['id']}")
         ops = [self.db.op_put(item, "attribute_not_exists(pk)")]
@@ -72,6 +79,9 @@ class ChargesRepo:
             sid = raw.get("shiftId")
             sh = self.db.get(*keys.shift(sid)) if sid is not None else None
             seq = sh.get("paySeq", 0) + 1 if sh else None
+            mode = raw.get("mode", "demo")
+            # Totales del turno por modo: demo conserva los campos de siempre; dinero real tiene los suyos.
+            count_f, cents_f = ("paidCount", "paidCents") if mode == "demo" else ("livePaidCount", "livePaidCents")
             vals = {":paid": "paid", ":now": now, ":pending": "pending", ":expired": "expired"}
             expr = "SET #st = :paid, paidAt = :now"
             if seq:
@@ -80,16 +90,17 @@ class ChargesRepo:
             ops = [self.db.op_update(*keys.charge(cid), expr, condition="#st IN (:pending, :expired)", names=_ST, values=vals)]
             if sh:
                 cond, cv = ("paySeq = :n", {":n": sh["paySeq"]}) if "paySeq" in sh else ("attribute_not_exists(paySeq)", {})
-                ops.append(self.db.op_update(*keys.shift(sid), "SET paySeq = :seq, lastPaidAt = :now ADD paidCount :one, paidCents :amt",
+                ops.append(self.db.op_update(*keys.shift(sid), f"SET paySeq = :seq, lastPaidAt = :now ADD {count_f} :one, {cents_f} :amt",
                                              condition=cond, values={":seq": seq, ":now": now, ":one": 1, ":amt": raw["amountCents"], **cv}))
                 f = keys.shift_pay(sid, seq)
-                ops.append(self.db.op_put({"pk": f[0], "sk": f[1], "id": cid, "seq": seq, "amountCents": raw["amountCents"], "paidAt": now}))
+                ops.append(self.db.op_put({"pk": f[0], "sk": f[1], "id": cid, "seq": seq, "amountCents": raw["amountCents"], "paidAt": now, "mode": mode}))
                 ops.append(self.db.op_delete(*keys.shift_pending(sid, cid)))
             d = keys.owner_day(raw["ownerId"], timeutil.day_of(now), now, cid)
             ops.append(self.db.op_put({"pk": d[0], "sk": d[1], "id": cid, "amountCents": raw["amountCents"], "paidAt": now, "unitId": raw["unitId"],
-                                       "driverId": raw.get("driverId"), "seq": seq}))
-            u = keys.unit_paid(raw["unitId"], now, cid)
-            ops.append(self.db.op_put({"pk": u[0], "sk": u[1], "ttl": clock.epoch_ms(now) // 1000 + (self.window_days + 2) * 86400}))
+                                       "driverId": raw.get("driverId"), "seq": seq, "mode": mode}))
+            if mode == "live" or self.demo_in_trust:  # marca de pago de la unidad: base de la regla de reportes
+                u = keys.unit_paid(raw["unitId"], now, cid)
+                ops.append(self.db.op_put({"pk": u[0], "sk": u[1], "ttl": clock.epoch_ms(now) // 1000 + (self.window_days + 2) * 86400}))
             try:
                 self.db.transact(ops)
                 return self.find_by_id(cid)
@@ -139,12 +150,12 @@ class ChargesRepo:
             self.db.delete(m["pk"], m["sk"])
         return n
 
-    def active_trip_for_passenger(self, passenger_id: int, max_hours: int = 12):
+    def active_trip_for_passenger(self, passenger_id: int, max_hours: int = 12, mode: str | None = "demo"):
         """Viaje en curso: su último cobro pagado sin finalizar (pasadas `max_hours` h se da por terminado)."""
         cutoff = clock.plus(hours=-max_hours)
         # un cobro se paga como mucho ~2 vigencias después de crearse: 1 h de holgura sobra
         rows = self.db.query(f"PAX#{passenger_id}", index="gsi2", forward=False, sk=("gte", clock.plus(hours=-(max_hours + 1))))
-        cands = sorted((r for r in rows if r["status"] == "paid" and not r.get("tripFinishedAt") and (r.get("paidAt") or "") > cutoff),
+        cands = sorted((r for r in rows if r["status"] == "paid" and not r.get("tripFinishedAt") and (r.get("paidAt") or "") > cutoff and _is_mode(r, mode)),
                        key=lambda r: r["paidAt"], reverse=True)
         for r in cands:
             fresh = self.find_by_id(r["id"])  # el índice puede ir unos ms atrás: se confirma en la tabla
@@ -163,18 +174,23 @@ class ChargesRepo:
         return to_charge(ch)
 
     # --- avisos y totales del turno (todo sale del ítem del turno y de sus avisos PAY#) -------------------------
-    def paid_in_shift_after(self, shift_id: int, after_seq: int, limit: int = 50) -> list[dict]:
+    def paid_in_shift_after(self, shift_id: int, after_seq: int, limit: int = 50, mode: str | None = "demo") -> list[dict]:
         rows = self.db.query(f"SHIFT#{shift_id}", sk=("between", f"PAY#{keys.i10(after_seq + 1)}", "PAY#9999999999"), consistent=True, limit=limit)
+        rows = [r for r in rows if _is_mode(r, mode)]
         return [{"seq": r["seq"], "id": r["id"], "amountCents": r["amountCents"], "paidAt": r["paidAt"]} for r in rows]
 
-    def recent_paid_in_shift(self, shift_id: int, limit: int = 8) -> list[dict]:
-        rows = self.db.query(f"SHIFT#{shift_id}", sk=("begins", "PAY#"), forward=False, consistent=True, limit=limit)
+    def recent_paid_in_shift(self, shift_id: int, limit: int = 8, mode: str | None = "demo") -> list[dict]:
+        rows = self.db.query(f"SHIFT#{shift_id}", sk=("begins", "PAY#"), forward=False, consistent=True, limit=limit * 4)
+        rows = [r for r in rows if _is_mode(r, mode)][:limit]
         return [{"seq": r["seq"], "id": r["id"], "amountCents": r["amountCents"], "paidAt": r["paidAt"]} for r in rows]
 
     # --- pasajero ---------------------------------------------------------------------------------------------
-    def for_passenger(self, passenger_id: int, limit: int) -> list[dict]:
-        """Historial, del más reciente al más antiguo. Un cobro pendiente cuyo plazo ya venció se muestra como `expired`."""
-        rows = self.db.query(f"PAX#{passenger_id}", index="gsi2", forward=False, limit=limit)
+    def for_passenger(self, passenger_id: int, limit: int, mode: str | None = "demo", offset: int = 0) -> tuple[list[dict], bool]:
+        """Historial, del más reciente al más antiguo, en páginas. Devuelve (página, hay_más). Un cobro pendiente cuyo plazo
+        ya venció se muestra como `expired`. Se pide uno de más para saber si hay otra página sin contar todo el historial."""
+        rows = self.db.query(f"PAX#{passenger_id}", index="gsi2", forward=False, limit=(offset + limit + 1) * 3)
+        rows = [r for r in rows if _is_mode(r, mode)][offset:offset + limit + 1]
+        has_more, rows = len(rows) > limit, rows[:limit]
         units = self.db.batch_get([keys.unit(r["unitId"]) for r in rows], consistent=False)
         now = clock.now_iso()
         out = []
@@ -184,14 +200,16 @@ class ChargesRepo:
             out.append({"id": r["id"], "status": st, "amountCents": r["amountCents"], "unitLabel": u.get("label"), "route": u.get("route"),
                         "createdAt": r["createdAt"], "tripStatus": trip_status(r["status"], r.get("paidAt"), r.get("tripFinishedAt")),
                         "tripEndReason": r.get("tripEndReason")})
-        return out
+        return out, has_more
 
-    def passenger_paid_total(self, passenger_id: int, frm: str, to: str) -> int:
+    def passenger_paid_total(self, passenger_id: int, frm: str, to: str, mode: str | None = "demo") -> tuple[int, int]:
+        """(centavos, cantidad de pasajes) pagados en el rango: no dependen de qué página del historial se esté viendo."""
         rows = self.db.query(f"PAX#{passenger_id}", index="gsi2", sk=("gte", clock.to_iso(clock.parse_iso(frm) - __import__("datetime").timedelta(days=1))))
-        return sum(r["amountCents"] for r in rows if r["status"] == "paid" and frm <= r["paidAt"] < to)
+        paid = [r for r in rows if r["status"] == "paid" and frm <= r["paidAt"] < to and _is_mode(r, mode)]
+        return sum(r["amountCents"] for r in paid), len(paid)
 
     # --- dueño ------------------------------------------------------------------------------------------------
-    def paid_in_day(self, owner_id: int, date: str) -> list[dict]:
+    def paid_in_day(self, owner_id: int, date: str, mode: str | None = "demo") -> list[dict]:
         """Cobros pagados del día (hora de México) de un dueño, del más reciente al más antiguo."""
-        rows = self.db.query(f"OWNERDAY#{owner_id}#{date}", consistent=True)
+        rows = [r for r in self.db.query(f"OWNERDAY#{owner_id}#{date}", consistent=True) if _is_mode(r, mode)]
         return sorted(rows, key=lambda r: (r["paidAt"], r.get("seq") or 0), reverse=True)

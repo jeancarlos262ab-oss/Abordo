@@ -27,6 +27,8 @@ class PassengerService:
         a = self.passengers.find_account(passenger_id)
         return a["phone"] if a else None
 
-    def payments(self, user, limit: int):
+    def payments(self, user, limit: int, mode: str = "demo", offset: int = 0):
         frm, to = timeutil.month_range_utc()
-        return {"payments": self.charges.for_passenger(user["id"], limit), "monthCents": self.charges.passenger_paid_total(user["id"], frm, to)}
+        page, has_more = self.charges.for_passenger(user["id"], limit, mode, offset)
+        cents, count = self.charges.passenger_paid_total(user["id"], frm, to, mode)
+        return {"payments": page, "hasMore": has_more, "monthCents": cents, "monthCount": count}

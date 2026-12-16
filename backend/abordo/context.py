@@ -7,7 +7,7 @@ import boto3
 from .config import Config, load_config
 from .crypto import PlatformSecrets, Vault, load_platform_secrets
 from .db import Table
-from .pey import create_pey_client
+from .pey import PeyHub, create_pey_client
 from .repos.charges import ChargesRepo
 from .repos.passengers import PassengersRepo
 from .repos.positions import PositionsRepo
@@ -44,12 +44,12 @@ class Ctx:
 def build_context(config: Config, db: Table | None = None, pey=None, vault=None, secrets: PlatformSecrets | None = None) -> Ctx:
     db = db or Table(config.table_name)
     secrets = secrets or load_platform_secrets(config)
-    pey = pey or create_pey_client(config, secrets.pey_webhook_secrets)
+    pey = create_pey_client(config, secrets.pey_webhook_secrets) if pey is None else (pey if isinstance(pey, PeyHub) else PeyHub.wrap(pey, config))
     vault = vault or Vault(boto3.client("kms"), config.kms_key_id)
     users, units, settings = UsersRepo(db), UnitsRepo(db), SettingsRepo(db)
     routes = RoutesRepo(db, units, settings, config.public_routes_cache_s)
     shifts, passengers_repo = ShiftsRepo(db), PassengersRepo(db)
-    charges_repo, trust_repo = ChargesRepo(db, config.trust.window_days), TrustRepo(db)
+    charges_repo, trust_repo = ChargesRepo(db, config.trust.window_days, demo_in_trust=config.pey.mode != "both"), TrustRepo(db)
     positions = PositionsRepo(db, units, shifts, settings)
     auth = AuthService(users, config, secrets.jwt_key)
     owners = OwnerService(users, units, routes, settings, vault, auth, config, pey, secrets.fingerprint_key)

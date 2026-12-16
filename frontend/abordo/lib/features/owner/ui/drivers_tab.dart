@@ -5,6 +5,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_icons.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_tones.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/validators.dart';
 import '../../../core/widgets/app_button.dart';
@@ -15,8 +16,8 @@ import '../../../core/widgets/submit_mixin.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
 import 'assign_widgets.dart';
-import 'live_board.dart';
 import 'owner_widgets.dart';
+import 'shift_details.dart';
 import 'unit_location_page.dart';
 
 Future<void> _openForm(BuildContext context, {DriverItem? driver}) => showFormSheet<void>(
@@ -34,51 +35,77 @@ class DriversTab extends ConsumerWidget {
     final live = ref.watch(liveProvider).valueOrNull ?? LiveBoard.empty;
     final ownerAssigns = ref.watch(settingsProvider).valueOrNull?.ownerAssigns ?? false;
     final filter = ref.watch(driversFilterProvider);
+    final paged = ref.watch(driversProvider);
+    final state = paged.valueOrNull;
     bool busy(DriverItem d) => live.byDriver(d.id) != null;
     bool free(DriverItem d) => d.active && live.byDriver(d.id) == null;
+    // Las cifras salen del servidor (toda la lista), no solo de las páginas ya cargadas.
+    final total = state?.total ?? 0;
+    final on = state?.activeCount ?? 0;
+    final driving = live.shifts.length;
+    final off = (total - on).clamp(0, total).toInt();
     return OwnerList<DriverItem>(
-        filterBar: (ctx, all) => OwnerFilterChips(
-          selected: filter,
-          onSelected: (f) => ref.read(driversFilterProvider.notifier).state = f,
-          total: all.length,
-          busy: all.where(busy).length,
-          free: all.where(free).length,
-        ),
-        keep: (d) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(d) : free(d)),
-        filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ningún chofer está en ruta ahora.' : 'No hay choferes libres ahora.',
-        value: ref.watch(driversProvider),
-        onRefresh: () async => ref.invalidate(driversProvider),
-        emptyIcon: AppIcons.groupsOutlined,
-        emptyMessage: 'Aún no tienes choferes. Agrega uno para que pueda entrar y ver sus cobros.',
-        addLabel: 'Agregar chofer',
-        onAdd: () => _openForm(context),
-        header: (ctx, items) {
-          final on = items.where((d) => d.active).length;
-          final off = items.length - on;
-          final driving = live.shifts.length;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              OwnerListHeader(
-                title: '${items.length} ${items.length == 1 ? 'chofer' : 'choferes'}',
-                subtitle: [
-                  driving == 0 ? 'Nadie en turno' : (driving == 1 ? '1 en turno ahora' : '$driving en turno ahora'),
-                  if (off > 0) '$off sin acceso',
-                ].join(' · '),
+      boxed: false,
+      hasMore: state?.hasMore ?? false,
+      loadingMore: state?.loadingMore ?? false,
+      loadMoreFailed: state?.loadMoreFailed ?? false,
+      onLoadMore: () => ref.read(driversProvider.notifier).loadMore(),
+      filterBar: (ctx, all) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OwnerFilterChips(
+            selected: filter,
+            onSelected: (f) => ref.read(driversFilterProvider.notifier).state = f,
+            total: total,
+            busy: driving,
+            free: (on - driving).clamp(0, on).toInt(),
+          ),
+          if (off > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 10, left: 2),
+              child: Text(
+                off == 1 ? '1 chofer sin acceso a la app.' : '$off choferes sin acceso a la app.',
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(color: ctx.palette.muted),
               ),
-              const SizedBox(height: 12),
-              const AssignmentModeCard(),
-            ],
-          );
-        },
-        itemBuilder: (ctx, d) => _DriverRow(driver: d, shift: live.byDriver(d.id), ownerAssigns: ownerAssigns),
-      );
+            ),
+        ],
+      ),
+      keep: (d) => filter == OwnerFilter.all || (filter == OwnerFilter.busy ? busy(d) : free(d)),
+      filteredEmptyMessage: filter == OwnerFilter.busy ? 'Ningún chofer está en ruta ahora.' : 'No hay choferes libres ahora.',
+      value: paged.whenData((s) => s.items),
+      onRefresh: () async {
+        ref.invalidate(driversProvider);
+        await ref.read(driversProvider.future);
+      },
+      emptyIcon: AppIcons.groupsOutlined,
+      emptyMessage: 'Aún no tienes choferes. Agrega uno para que pueda entrar y ver sus cobros.',
+      addLabel: 'Agregar chofer',
+      onAdd: () => _openForm(context),
+      header: (ctx, items) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 6),
+            // Igual que en Unidades: lo que se configura una vez va cerrado en una sola fila y lo primero
+            // que se ve son los choferes.
+            SetupPanel(
+              icon: AppIcons.bus,
+              title: '¿Quién escoge la unidad?',
+              summary: ownerAssigns ? 'Tú asignas la unidad de cada chofer' : 'Cada chofer escoge su unidad al empezar el turno',
+              child: const AssignmentModeCard(bare: true, showTitle: false),
+            ),
+          ],
+        );
+      },
+      itemBuilder: (ctx, d) => _DriverRow(driver: d, shift: live.byDriver(d.id), ownerAssigns: ownerAssigns),
+    );
   }
 }
 
-/// Tarjeta de chofer (el contorno lo pone [OwnerList]): arriba avatar, nombre, usuario e interruptor de
-/// acceso; luego su estado (y lo cobrado si está en turno), la unidad asignada y, tras una línea fina,
-/// las acciones a todo el ancho.
+/// Un chofer: avatar, nombre y estado arriba; si va en turno, una franja oscura con su unidad y lo que lleva
+/// cobrado (al tocarla se abren los detalles del turno); y al pie las acciones con su nombre escrito.
+/// Si el dueño asigna, entre las dos va su unidad asignada. El acceso a la app ya no es un interruptor suelto
+/// en la lista (se movía por error): es una acción con confirmación.
 class _DriverRow extends ConsumerStatefulWidget {
   const _DriverRow({required this.driver, this.shift, this.ownerAssigns = false});
   final DriverItem driver;
@@ -96,11 +123,25 @@ class _DriverRow extends ConsumerStatefulWidget {
 class _DriverRowState extends ConsumerState<_DriverRow> {
   bool _busy = false;
 
-  Future<void> _toggle(bool on) async {
+  Future<void> _setAccess(bool on) async {
+    final d = widget.driver;
+    if (!on) {
+      final shift = widget.shift;
+      final ok = await confirm(
+        context,
+        title: 'Quitar acceso a ${d.name}',
+        message: 'Ya no podrá entrar a la app ni cobrar.${shift == null ? '' : ' Ahora mismo va en turno en ${shift.unitLabel}.'} Puedes devolverle el acceso cuando quieras.',
+        confirmLabel: 'Quitar acceso',
+        danger: true,
+        icon: AppIcons.lock,
+      );
+      if (!ok || !mounted) return;
+    }
     setState(() => _busy = true);
     try {
-      await ref.read(ownerRepositoryProvider).updateDriver(widget.driver.id, active: on);
+      await ref.read(ownerRepositoryProvider).updateDriver(d.id, active: on);
       ref.invalidate(driversProvider);
+      if (mounted) showMessage(context, on ? '${d.name} ya puede entrar a la app.' : '${d.name} ya no puede entrar a la app.');
     } catch (e) {
       if (mounted) showMessage(context, friendlyError(e), error: true);
     } finally {
@@ -113,94 +154,95 @@ class _DriverRowState extends ConsumerState<_DriverRow> {
     final text = Theme.of(context).textTheme;
     final muted = context.palette.muted;
     final d = widget.driver;
+    final s = widget.shift;
+
+    final PillTone tone;
+    final String status;
+    if (!d.active) {
+      tone = PillTone.off;
+      status = 'Sin acceso';
+    } else if (s == null) {
+      tone = PillTone.idle;
+      status = 'Libre';
+    } else if (s.offRoute) {
+      tone = PillTone.warn;
+      status = 'Fuera de ruta';
+    } else if (s.noSignal) {
+      tone = PillTone.warn;
+      status = 'Sin señal';
+    } else {
+      tone = PillTone.live;
+      status = 'En turno';
+    }
 
     return Semantics(
       container: true,
-      label: '${d.name}, usuario ${d.login}, ${!d.active ? 'sin acceso' : (widget.shift == null ? 'con acceso' : 'en turno en ${widget.shift!.unitLabel}, lleva ${Money.spoken(widget.shift!.amountCents)}')}.${widget.ownerAssigns && d.active ? (d.assignedUnit == null ? ' Sin unidad asignada.' : ' Unidad asignada: ${d.assignedUnit!.label}, ${d.assignedUnit!.route}.') : ''}',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+      label: '${d.name}, usuario ${d.login}, ${!d.active ? 'sin acceso' : (s == null ? 'con acceso' : 'en turno en ${s.unitLabel}, lleva ${Money.spoken(s.amountCents)}')}.${widget.ownerAssigns && d.active ? (d.assignedUnit == null ? ' Sin unidad asignada.' : ' Unidad asignada: ${d.assignedUnit!.label}, ${d.assignedUnit!.route}.') : ''}',
+      child: OwnerCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Quién es: avatar, nombre y usuario; el acceso a la app se enciende o apaga a la derecha.
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                InitialsAvatar(name: d.name, size: 52, active: d.active),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(d.name, style: text.titleLarge, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      Text('@${d.login}', style: text.bodyMedium?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Semantics(
-                  label: 'Acceso a la app de ${d.name}',
-                  child: Switch(value: d.active, onChanged: _busy ? null : _toggle),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Estado de hoy: etiqueta a la izquierda y, si está en turno, lo que lleva cobrado a la derecha.
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: StateTag(
-                      label: !d.active ? 'Sin acceso' : (widget.shift == null ? 'Puede cobrar' : 'En turno · ${widget.shift!.unitLabel}'),
-                      on: d.active && widget.shift != null,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 14, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  InitialsAvatar(name: d.name, size: 48, active: d.active),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(d.name, style: text.titleLarge?.copyWith(color: d.active ? null : muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 2),
+                        Text('@${d.login}', style: text.bodySmall?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ],
                     ),
                   ),
-                ),
-                if (widget.shift != null) ...[
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(Money.format(widget.shift!.amountCents), style: tabular(text.titleLarge)),
-                      Text('cobrado en el turno', style: text.labelSmall?.copyWith(color: muted)),
-                    ],
-                  ),
+                  const SizedBox(width: 8),
+                  StatusPill(label: status, tone: tone),
                 ],
+              ),
+            ),
+            if (d.active && s != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                child: LiveBand(
+                  icon: AppIcons.bus,
+                  title: s.unitLabel,
+                  subtitle: '${s.route}, ${s.count} ${s.count == 1 ? 'pasajero' : 'pasajeros'}',
+                  amount: Money.format(s.amountCents),
+                  semanticLabel: 'Ver detalles del turno en ${s.unitLabel}. Lleva ${Money.spoken(s.amountCents)}.',
+                  onTap: () => openShiftDetails(context, s),
+                ),
+              ),
+            if (widget.ownerAssigns && d.active)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                child: AssignStrip(
+                  label: 'Unidad asignada',
+                  value: d.assignedUnit == null ? 'Sin unidad asignada' : '${d.assignedUnit!.label}, ${d.assignedUnit!.route}',
+                  assigned: d.assignedUnit != null,
+                  actionLabel: d.assignedUnit == null ? 'Asignar' : 'Cambiar',
+                  onAction: () => openAssignUnitSheet(context, d),
+                ),
+              ),
+            const SizedBox(height: 14),
+            CardActionBar(
+              actions: [
+                if (d.active)
+                  CardAction(
+                    label: s == null ? 'Ubicación' : 'Dónde va',
+                    icon: AppIcons.mapPin,
+                    onTap: () => Navigator.of(context).push(UnitLocationPage.route(driver: d)),
+                  )
+                else
+                  CardAction(label: 'Dar acceso', icon: AppIcons.key, loading: _busy, onTap: () => _setAccess(true)),
+                CardAction(label: 'Editar', icon: AppIcons.pencil, onTap: () => _openForm(context, driver: d)),
               ],
-            ),
-            if (widget.ownerAssigns && d.active) ...[
-              const SizedBox(height: 14),
-              AssignStrip(
-                label: 'UNIDAD ASIGNADA',
-                value: d.assignedUnit == null ? 'Sin unidad asignada' : '${d.assignedUnit!.label} · ${d.assignedUnit!.route}',
-                assigned: d.assignedUnit != null,
-                actionLabel: d.assignedUnit == null ? 'Asignar unidad' : 'Cambiar unidad',
-                onAction: () => openAssignUnitSheet(context, d),
-              ),
-            ],
-            const SizedBox(height: 14),
-            const OwnerDivider(),
-            const SizedBox(height: 14),
-            // Dónde va ahora: la misma pantalla de ubicación que ve el pasajero en su viaje (si no está en turno, ahí mismo se avisa).
-            SizedBox(
-              width: double.infinity,
-              child: PillButton(
-                label: widget.shift == null ? 'Ver ubicación' : 'Ver dónde va ahora',
-                icon: AppIcons.mapPin,
-                filled: widget.shift != null,
-                onPressed: () => Navigator.of(context).push(UnitLocationPage.route(driver: d)),
-              ),
-            ),
-            const SizedBox(height: 10),
-            // Dos botones de contorno que se reparten todo el ancho.
-            Row(
-              children: [
-                Expanded(child: PillButton(label: 'Editar', icon: AppIcons.pencil, onPressed: () => _openForm(context, driver: d))),
-                const SizedBox(width: 10),
-                Expanded(child: PillButton(label: 'Nuevo PIN', icon: AppIcons.hash, onPressed: () => _openForm(context, driver: d))),
+              menu: [
+                RowMenuItem(label: 'Cambiar PIN', icon: AppIcons.hash, onTap: () => _openForm(context, driver: d)),
+                if (d.active) RowMenuItem(label: 'Quitar acceso', icon: AppIcons.lock, onTap: () => _setAccess(false)),
               ],
             ),
           ],
@@ -283,7 +325,7 @@ class _DriverFormState extends ConsumerState<_DriverForm> with SubmitMixin<_Driv
                 // Solo importan tus propios choferes (sin importar mayúsculas o minúsculas): si otra cuenta ya usa
                 // ese usuario, el servidor le asigna una variante y te dice cuál quedó.
                 (v) {
-                  final taken = ref.read(driversProvider).valueOrNull ?? const <DriverItem>[];
+                  final taken = ref.read(driversProvider).valueOrNull?.items ?? const <DriverItem>[];
                   final wanted = v!.trim().toLowerCase();
                   return taken.any((d) => d.login.trim().toLowerCase() == wanted) ? 'Ya tienes un chofer con ese usuario. Elige otro.' : null;
                 },
@@ -291,14 +333,14 @@ class _DriverFormState extends ConsumerState<_DriverForm> with SubmitMixin<_Driv
             ),
           LabeledField(
             label: _editing ? 'PIN nuevo (opcional)' : 'PIN',
-            helper: _editing ? 'Déjalo vacío para conservar el actual.' : 'De 4 a 6 números.',
+            helper: _editing ? 'Déjalo vacío para conservar el actual.' : '6 números, sin repetidos ni secuencias (como 123456).',
             icon: AppIcons.hash,
             controller: _pin,
             digitsOnly: true,
             obscure: true,
             maxLength: 6,
             textInputAction: TextInputAction.done,
-            validator: _editing ? Validators.optional(Validators.digits(4, 6, 'El PIN')) : Validators.digits(4, 6, 'El PIN'),
+            validator: _editing ? Validators.optional(Validators.newPin()) : Validators.newPin(),
           ),
           if (_editing) ...[
             AppCard(

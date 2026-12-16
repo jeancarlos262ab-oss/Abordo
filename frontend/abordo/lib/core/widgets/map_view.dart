@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/app_fonts.dart';
 import '../theme/app_icons.dart';
 
 /// Mapa claro visto desde el cielo (manzanas grises, calles blancas, parques rosa pálido, río),
@@ -44,7 +45,7 @@ class _LightMapPainter extends CustomPainter {
 
   void _label(Canvas canvas, String text, Offset at, {double size = 9, Color color = const Color(0xFFA79DA2), double angle = 0}) {
     final tp = TextPainter(
-      text: TextSpan(text: text, style: TextStyle(fontSize: size, fontWeight: FontWeight.w700, color: color, letterSpacing: .2)),
+      text: TextSpan(text: text, style: TextStyle(fontFamily: AppFonts.body, fontSize: size, fontWeight: FontWeight.w700, color: color, letterSpacing: .2)),
       textDirection: TextDirection.ltr,
     )..layout();
     canvas.save();
@@ -128,15 +129,15 @@ class _LightMapPainter extends CustomPainter {
       ..moveTo(start.dx, start.dy)
       ..cubicTo(w * .2, rh * .5, w * .52, rh * .96, w * .54, rh * .6)
       ..cubicTo(w * .55, rh * .36, w * .78, rh * .5, end.dx, end.dy);
-    canvas.drawPath(route, _line(AppColors.rose.withOpacity(.18), 14));
+    canvas.drawPath(route, _line(AppColors.routeLine.withOpacity(.18), 14));
     canvas.drawPath(route, _line(AppColors.ink, 9));
-    canvas.drawPath(route, _line(AppColors.rose, 5));
+    canvas.drawPath(route, _line(AppColors.routeLine, 5));
 
     // Autobús en camino (punto sobre la ruta).
     final metric = route.computeMetrics().first;
     final bus = metric.getTangentForOffset(metric.length * .56)!.position;
     canvas.drawCircle(bus, 9, _fill(Colors.white));
-    canvas.drawCircle(bus, 6, _fill(AppColors.rose));
+    canvas.drawCircle(bus, 6, _fill(AppColors.routeLine));
 
     // Salida.
     _marker(canvas, start, 15, AppColors.rose, AppIcons.locate, AppColors.ink);

@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from .config import MODE_HEADER, resolve_mode
 from .errors import AppError, forbidden, unauthorized
 
 log = logging.getLogger("abordo")
@@ -33,6 +34,10 @@ class Request:
             return json.loads(self.raw_body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise AppError(400, "bad_json", "El cuerpo de la petición no es JSON válido.") from None
+
+    def mode(self, config) -> str:
+        """"demo" o "live" para esta petición (ver `config.resolve_mode`)."""
+        return resolve_mode(config, self.headers.get(MODE_HEADER))
 
     @property
     def bearer(self) -> str | None:

@@ -52,6 +52,7 @@ class Charge {
     this.paidAt,
     this.tripFinishedAt,
     this.tripEndReason,
+    this.mode = 'demo',
   });
 
   factory Charge.fromJson(Map<String, dynamic> j) => Charge(
@@ -68,6 +69,7 @@ class Charge {
         paidAt: j['paidAt'] as String?,
         tripFinishedAt: j['tripFinishedAt'] as String?,
         tripEndReason: j['tripEndReason'] as String?,
+        mode: (j['mode'] as String?) ?? 'demo',
         routeStops: [
           for (final e in (j['stops'] as List? ?? const []))
             if (e is Map<String, dynamic>) RouteStop.fromJson(e),
@@ -80,6 +82,10 @@ class Charge {
   final String unitLabel;
   final String route;
   final DateTime expiresAt;
+
+  /// `demo` = cobro simulado, sin dinero · `live` = dinero real por CoDi.
+  final String mode;
+  bool get isDemo => mode != 'live';
 
   /// Código público de la unidad (el del QR): sirve para verla en el mapa en vivo.
   final String? unitCode;
@@ -183,14 +189,3 @@ class PaymentItem {
 }
 
 /// Historial: los pagos más recientes y el total gastado en lo que va del mes.
-class PaymentHistory {
-  const PaymentHistory({required this.items, required this.monthCents});
-
-  factory PaymentHistory.fromJson(Map<String, dynamic> j) => PaymentHistory(
-        items: [for (final e in (j['payments'] as List? ?? const [])) PaymentItem.fromJson(e as Map<String, dynamic>)],
-        monthCents: (j['monthCents'] as int?) ?? 0,
-      );
-
-  final List<PaymentItem> items;
-  final int monthCents;
-}

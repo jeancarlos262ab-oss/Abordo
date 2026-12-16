@@ -1,4 +1,5 @@
 from .. import geo
+from ..repos.shifts import totals_of
 from ..errors import UniqueViolation, bad_request, conflict, forbidden, not_found
 
 OFF_ROUTE_M = 150  # más lejos que esto del trazo de su ruta = la unidad va por otro camino
@@ -17,13 +18,13 @@ class ShiftService:
         self.shifts, self.units, self.charges, self.routes = shifts, units, charges, routes
         self.positions, self.users, self.settings = positions, users, settings
 
-    def _snapshot(self, shift):
+    def _snapshot(self, shift, mode="demo"):
         if not shift:
             return {"shift": None, "totals": {"count": 0, "amountCents": 0}, "recent": []}
         unit = self.units.find_by_id(shift["unitId"])
         return {"shift": {"id": shift["id"], "startedAt": shift["startedAt"], "unit": _unit_brief(unit)},
-                "totals": {"count": shift["paidCount"], "amountCents": shift["paidCents"]},
-                "recent": [_payment_view(p) for p in self.charges.recent_paid_in_shift(shift["id"])],
+                "totals": totals_of(shift, mode),
+                "recent": [_payment_view(p) for p in self.charges.recent_paid_in_shift(shift["id"], mode=mode)],
                 "latestSeq": shift["paySeq"]}
 
     def _assignment_of(self, driver):
@@ -46,10 +47,10 @@ class ShiftService:
         a = self._assignment_of(driver)
         return {"mode": a["mode"], "unit": _unit_brief(a["unit"]) if a["unit"] else None}
 
-    def current(self, driver):
-        return self._snapshot(self.shifts.find_open_by_driver(driver["id"]))
+    def current(self, driver, mode="demo"):
+        return self._snapshot(self.shifts.find_open_by_driver(driver["id"]), mode)
 
-    def start(self, driver, requested_unit_id):
+    def start(self, driver, requested_unit_id, mode="demo"):
         a = self._assignment_of(driver)
         unit_id = requested_unit_id
         if a["mode"] == "owner_assigns":  # el chofer solo puede abrir turno en la suya (y no hace falta que mande cuál)
@@ -68,7 +69,7 @@ class ShiftService:
         if self.shifts.find_open_by_unit(unit["id"]):
             raise conflict("Esa unidad ya tiene un turno abierto con otro chofer.")
         try:
-            return self._snapshot(self.shifts.start(driver["ownerId"], driver["id"], unit["id"]))
+            return self._snapshot(self.shifts.start(driver["ownerId"], driver["id"], unit["id"]), mode)
         except UniqueViolation as e:  # dos peticiones simultáneas: los candados deciden y aquí se traducen al mismo mensaje
             if e.constraint == "uq_open_shift_driver":
                 raise conflict("Ya tienes un turno abierto.") from None
@@ -76,11 +77,11 @@ class ShiftService:
                 raise conflict("Esa unidad ya tiene un turno abierto con otro chofer.") from None
             raise
 
-    def end(self, driver):
+    def end(self, driver, mode="demo"):
         open_ = self.shifts.find_open_by_driver(driver["id"])
         if not open_:
             raise not_found("No tienes un turno abierto.")
-        summary = self._snapshot(open_)
+        summary = self._snapshot(open_, mode)
         self.shifts.end(open_["id"])
         self.charges.end_trips_for_shift(open_["id"])  # los pasajeros ven "el chofer terminó su turno" y quedan libres para pagar otra vez
         self.charges.expire_pending_for_shift(open_["id"])  # cobros sin pagar de este turno: ya no hay chofer a quien pagarle
@@ -103,10 +104,10 @@ class ShiftService:
         self.positions.upsert(open_["ownerId"], open_["unitId"], open_["id"], lat, lng, hdg, speed, off)
         return {"ok": True, "offRoute": off is not None and off > OFF_ROUTE_M}
 
-    def new_payments(self, driver, after_seq: int):
+    def new_payments(self, driver, after_seq: int, mode="demo"):
         """Pagos nuevos desde el consecutivo `after_seq` (el teléfono los anuncia con voz)."""
         open_ = self.shifts.find_open_by_driver(driver["id"])
         if not open_:
             return {"payments": [], "latestSeq": after_seq}
-        lst = self.charges.paid_in_shift_after(open_["id"], after_seq)
+        lst = self.charges.paid_in_shift_after(open_["id"], after_seq, mode=mode)
         return {"payments": [_payment_view(p) for p in lst], "latestSeq": lst[-1]["seq"] if lst else after_seq}

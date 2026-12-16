@@ -128,9 +128,9 @@ class World:
         assert s["verification"]["status"] == "verified", s
         st, self.unit = self.c.post("/api/owner/units", {"label": "Unidad 14", "route": "Ruta 52", "fareCents": 1200}, self.otok)
         assert st == 201, self.unit
-        st, self.driver = self.c.post("/api/owner/drivers", {"name": "Juan Pérez", "login": "juan", "pin": "1234"}, self.otok)
+        st, self.driver = self.c.post("/api/owner/drivers", {"name": "Juan Pérez", "login": "juan", "pin": "483920"}, self.otok)
         assert st == 201, self.driver
-        st, r = self.c.post("/api/auth/login", {"login": self.driver["login"], "secret": "1234", "role": "driver"})
+        st, r = self.c.post("/api/auth/login", {"login": self.driver["login"], "secret": "483920", "role": "driver"})
         assert st == 200, r
         self.dtok = r["token"]
         return self

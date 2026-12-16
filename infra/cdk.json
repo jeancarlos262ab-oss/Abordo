@@ -8,7 +8,7 @@
     "@aws-cdk/core:target-partitions": ["aws"],
 
     "stage": "dev",
-    "peyMode": "mock",
+    "peyMode": "both",
     "peyHolderCheck": "skip",
     "corsOrigin": "*",
     "publicBaseUrl": "https://abordo.example.mx",

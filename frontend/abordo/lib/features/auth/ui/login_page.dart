@@ -12,6 +12,7 @@ import '../../../core/widgets/mascot.dart';
 import '../domain/session.dart';
 import '../state/session_controller.dart';
 import 'auth_widgets.dart';
+import '../../../core/theme/app_tones.dart';
 
 /// Entrada para chofer, dueño o pasajero, con la mascota arriba que reacciona al escribir.
 /// El chofer usa usuario + PIN; el dueño, usuario + contraseña, y puede crear su cuenta
@@ -51,7 +52,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     // Con el teclado abierto la mascota se encoge para dejar sitio al formulario.
     // Sin teclado mide lo mismo que la de la pantalla de elegir rol (RoleSelectPage).
-    final mascotH = keyboardOpen ? 150.0 : 230.0;
+    final mascotH = keyboardOpen ? 110.0 : 160.0;
 
     final subtitle = _showLogin
         ? (_isDriver
@@ -247,6 +248,8 @@ class _LoginFormState extends ConsumerState<_LoginForm> with _FormBase<_LoginFor
                   AuthField(
                     controller: _login,
                     hint: 'Tu usuario',
+                    autocorrect: false,
+                    enableSuggestions: false,
                     autofillHints: const [AutofillHints.username],
                     validator: Validators.minLength(3, 'El usuario'),
                   ),
@@ -256,7 +259,7 @@ class _LoginFormState extends ConsumerState<_LoginForm> with _FormBase<_LoginFor
                   AuthField(
                     controller: _secret,
                     focusNode: secretFocus,
-                    hint: _isDriver ? 'PIN de 4 a 6 números' : 'Tu contraseña',
+                    hint: _isDriver ? 'Tu PIN' : 'Tu contraseña',
                     obscure: true,
                     digitsOnly: _isDriver,
                     textInputAction: TextInputAction.done,
@@ -297,6 +300,7 @@ class _RegisterFormState extends ConsumerState<_RegisterForm> with _FormBase<_Re
   final _name = TextEditingController();
   final _login = TextEditingController();
   final _secret = TextEditingController();
+  final _confirm = TextEditingController();
 
   @override
   MascotController get mascot => widget.mascot;
@@ -311,6 +315,7 @@ class _RegisterFormState extends ConsumerState<_RegisterForm> with _FormBase<_Re
     _name.dispose();
     _login.dispose();
     _secret.dispose();
+    _confirm.dispose();
     super.dispose();
   }
 
@@ -344,9 +349,15 @@ class _RegisterFormState extends ConsumerState<_RegisterForm> with _FormBase<_Re
                     validator: Validators.minLength(2, 'El nombre'),
                   ),
                   const SizedBox(height: 14),
-                  const AuthLabel('Tu usuario (con él entrarás después)'),
+                  const AuthLabel('Tu usuario (con él entrarás después, tal como lo escribas)'),
                   const SizedBox(height: 6),
-                  AuthField(controller: _login, hint: 'Tu usuario', validator: Validators.minLength(3, 'El usuario')),
+                  AuthField(
+                    controller: _login,
+                    hint: 'Tu usuario',
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    validator: Validators.minLength(3, 'El usuario'),
+                  ),
                   const SizedBox(height: 14),
                   const AuthLabel('Tu contraseña (mínimo 8 caracteres)'),
                   const SizedBox(height: 6),
@@ -355,9 +366,18 @@ class _RegisterFormState extends ConsumerState<_RegisterForm> with _FormBase<_Re
                     focusNode: secretFocus,
                     hint: 'Tu contraseña',
                     obscure: true,
+                    validator: Validators.all([Validators.minLength(8, 'La contraseña'), Validators.newPassword(() => _login.text)]),
+                  ),
+                  const SizedBox(height: 14),
+                  const AuthLabel('Confirma tu contraseña'),
+                  const SizedBox(height: 6),
+                  AuthField(
+                    controller: _confirm,
+                    hint: 'Escríbela otra vez',
+                    obscure: true,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _submit(),
-                    validator: Validators.minLength(8, 'La contraseña'),
+                    validator: Validators.matches(() => _secret.text),
                   ),
                   const SizedBox(height: 22),
                   AuthPillButton(label: 'Crear cuenta', loading: loading, onTap: _submit),
@@ -394,7 +414,7 @@ class _SwitchLink extends StatelessWidget {
         child: Center(
           child: Text.rich(
             TextSpan(text: lead, style: text.bodyMedium?.copyWith(color: p.muted), children: [
-              TextSpan(text: action, style: text.labelLarge?.copyWith(color: AppColors.ink, decoration: TextDecoration.underline)),
+              TextSpan(text: action, style: text.labelLarge?.copyWith(color: context.inkColor, decoration: TextDecoration.underline)),
             ]),
           ),
         ),

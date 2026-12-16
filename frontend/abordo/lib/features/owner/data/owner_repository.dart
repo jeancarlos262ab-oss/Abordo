@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/state/paged.dart';
 import '../../../core/utils/route_info.dart';
 import '../domain/owner_models.dart';
 
@@ -25,12 +26,24 @@ class OwnerRepository {
     );
   }
 
+  /// ¿La llave de pey ya puede cobrar con CoDi? En dinero real el servidor crea un QR de prueba de $1 sin pagar.
+  Future<CodiCheck> codiCheck() async => CodiCheck.fromJson(await _api.post('/owner/codi-check'));
+
   /// Quién escoge la unidad del turno: `driver_choice` u `owner_assigns`.
   Future<OwnerSettings> setAssignmentMode(String mode) async =>
       OwnerSettings.fromJson(await _api.put('/owner/assignment-mode', body: {'mode': mode}));
 
   // Unidades
-  Future<List<OwnerUnit>> units() async => _list(await _api.get('/owner/units'), 'units', OwnerUnit.fromJson);
+  /// Una página de unidades. `meta['activeCount']` cuenta las activas de TODAS, no solo de la página.
+  Future<PageResult<OwnerUnit>> unitsPage(int offset, int limit) async {
+    final j = await _api.get('/owner/units', query: {'limit': limit, 'offset': offset});
+    return PageResult(
+      items: _list(j, 'units', OwnerUnit.fromJson),
+      total: j['total'] as int,
+      hasMore: j['hasMore'] as bool,
+      meta: {'activeCount': (j['activeCount'] as int?) ?? 0},
+    );
+  }
 
   /// Con [routeId] la unidad se liga a una ruta del mapa (el servidor toma su nombre); con [route] lleva la ruta escrita a mano.
   Future<void> createUnit({required String label, String? route, int? routeId, required int fareCents}) =>
@@ -68,7 +81,16 @@ class OwnerRepository {
   Future<void> deleteRoute(int id) => _api.delete('/owner/routes/$id');
 
   // Choferes
-  Future<List<DriverItem>> drivers() async => _list(await _api.get('/owner/drivers'), 'drivers', DriverItem.fromJson);
+  /// Una página de choferes. `meta['activeCount']` cuenta los que tienen acceso de TODOS, no solo de la página.
+  Future<PageResult<DriverItem>> driversPage(int offset, int limit) async {
+    final j = await _api.get('/owner/drivers', query: {'limit': limit, 'offset': offset});
+    return PageResult(
+      items: _list(j, 'drivers', DriverItem.fromJson),
+      total: j['total'] as int,
+      hasMore: j['hasMore'] as bool,
+      meta: {'activeCount': (j['activeCount'] as int?) ?? 0},
+    );
+  }
 
   /// Devuelve el chofer creado: su `login` puede traer una variante si el que se pidió ya lo usa otra cuenta.
   Future<DriverItem> createDriver({required String name, required String login, required String pin}) async =>
@@ -90,5 +112,7 @@ class OwnerRepository {
   // Reportes
   Future<DaySummary> summary(String date) async => DaySummary.fromJson(await _api.get('/owner/reports/summary', query: {'date': date}));
 
-  Future<History> history(String date) async => History.fromJson(await _api.get('/owner/charges', query: {'date': date, 'limit': 100}));
+  /// Cobros del día en páginas (del más reciente al más antiguo).
+  Future<History> history(String date, {int offset = 0, int limit = 50}) async =>
+      History.fromJson(await _api.get('/owner/charges', query: {'date': date, 'limit': limit, 'offset': offset}));
 }

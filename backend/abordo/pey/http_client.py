@@ -16,6 +16,7 @@ Cada llamada usa las credenciales del dueño (llegan por parámetro; nunca son g
 El `pey_ref` guardado lleva el tipo de cobro: `qr:<id>` o `pn:<transactionId>`.
 """
 import json
+import logging
 import math
 import re
 import urllib.error
@@ -25,6 +26,8 @@ import urllib.request
 from .. import clock
 from ..errors import AppError
 from .standard_webhooks import verify_standard_webhook
+
+log = logging.getLogger("abordo")
 
 MIN_EXPIRATION_S = 360
 MAX_CONCEPT = 40  # Banxico limita el concepto de CoDi a 40 caracteres
@@ -110,6 +113,7 @@ class HttpPeyClient:
         else:
             err = AppError(502, "pey_error", fallback)
         err.pey_status, err.pey_type = status, typ  # para registros; no se serializa al cliente
+        log.warning("pey rechazó la petición: http=%s type=%s → %s", status, typ, err.code)  # sin cuerpo ni llaves
         return err
 
     def verify_account(self, credentials, clabe=None):
@@ -121,6 +125,21 @@ class HttpPeyClient:
         if not 200 <= status < 300:
             raise self._fail(status, body, "CoDi no pudo validar la cuenta. Intenta de nuevo.")
         return {"valid": True, "holderName": None}
+
+    def check_codi(self, credentials):
+        """¿Esta llave ya puede crear cobros CoDi? pey NO tiene un endpoint de estado: `GET /bank-account/{id}` pide un id que no
+        guardamos y `/transaction/api-key` solo lista transacciones. La única señal fiable es intentar crear un QR de $1: si la llave
+        no tiene CoDi pey responde 400 (`INVALID_STATE` / `PEY_CONSISTENCY_ERROR`) y NO crea nada; si sí, queda un QR sin pagar que
+        vence solo (inofensivo). Solo se llama cuando el dueño lo pide. Devuelve {"ready": bool, "reason"?}; si pey no responde LANZA."""
+        status, body = self._send("POST", "/codi/qr", credentials, {"amount": 1.0, "expiration": MIN_EXPIRATION_S, "concept": "Prueba ABORDO",
+                                                                    "metadata": {"probe": True}})
+        if 200 <= status < 300:
+            return {"ready": True}
+        err = self._fail(status, body, "CoDi no pudo comprobar la cuenta.")
+        reasons = {"codi_not_enabled": "codi_not_enabled", "pey_no_account": "no_bank_account", "pey_credentials": "invalid_credentials"}
+        if err.code in reasons:
+            return {"ready": False, "reason": reasons[err.code]}
+        raise err
 
     def create_charge(self, credentials, amount_cents, concept, reference, payer_phone=None, expires_at=None, **_):
         expiration = max(MIN_EXPIRATION_S, math.ceil((clock.parse_iso(expires_at) - clock.now()).total_seconds()))

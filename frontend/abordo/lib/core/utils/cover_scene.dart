@@ -4,6 +4,7 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart' show immutable;
 
 import '../services/weather_service.dart';
+import '../state/dark_background.dart';
 
 /// Fiestas que la portada celebra sola. Solo hay una activa a la vez (la primera que coincida).
 enum Festival {
@@ -52,6 +53,7 @@ enum Festival {
 class _Look {
   const _Look({
     required this.skyTop,
+    required this.skyMid,
     required this.skyBottom,
     required this.sun,
     required this.far,
@@ -64,6 +66,10 @@ class _Look {
   });
 
   final Color skyTop;
+
+  /// Color intermedio del degradé (al 55 % de la altura del cielo): evita el gris apagado que sale
+  /// de mezclar directo el azul de arriba con el naranja del horizonte al amanecer y al atardecer.
+  final Color skyMid;
   final Color skyBottom;
   final Color sun;
   final Color far;
@@ -80,6 +86,7 @@ class _Look {
 
   static _Look lerp(_Look a, _Look b, double t) => _Look(
         skyTop: Color.lerp(a.skyTop, b.skyTop, t)!,
+        skyMid: Color.lerp(a.skyMid, b.skyMid, t)!,
         skyBottom: Color.lerp(a.skyBottom, b.skyBottom, t)!,
         sun: Color.lerp(a.sun, b.sun, t)!,
         far: Color.lerp(a.far, b.far, t)!,
@@ -94,43 +101,108 @@ class _Look {
 
 double _mix(double a, double b, double t) => a + (b - a) * t;
 
-// Paleta de Inter Miami (rosa #F7B5CD y negro) en cada momento del día. El cielo es grafito arriba
-// y rosa en el horizonte, así el texto blanco de las cabeceras se lee siempre; la ciudad va en negro.
+/// Pasa un color a gris azulado (modo oscuro): conserva su luz pero casi nada de su tono,
+/// así el cielo queda gris-azul claro, sin verse nublado.
+/// Modo oscuro: el color original de cada hora (amanecer, atardecer, noche…) con un tono blanquecino encima.
+/// De noche (night = 1) no se aplica el velo y el cielo se lleva a negro.
+Color whitish(Color c, [double amount = .38, double night = 0]) {
+  final veiled = Color.lerp(c, const Color(0xFFEDEBEC), amount * (1 - night))!;
+  return Color.lerp(veiled, const Color(0xFF000000), (.9 * night).clamp(0.0, 1.0).toDouble())!;
+}
+
+Color grayCool(Color c, [double amount = .96]) {
+  final l = c.red * .2126 + c.green * .7152 + c.blue * .0722;
+  final g = Color.fromARGB(c.alpha, (l - 2).clamp(0, 255).round(), l.round(), (l + 12).clamp(0, 255).round());
+  return Color.lerp(c, g, amount)!;
+}
+
+extension on _Look {
+  /// Modo oscuro: de noche el cielo es negro grisáceo, también con nubes o lluvia.
+  _Look _nightBlack() {
+    // Negro con un dejo de gris (no negro puro): más claro hacia el horizonte.
+    Color k(Color c, Color target) => Color.lerp(c, target, (.95 * night).clamp(0.0, 1.0).toDouble())!;
+    return _Look(
+      skyTop: k(skyTop, const Color(0xFF09090B)),
+      skyMid: k(skyMid, const Color(0xFF101013)),
+      skyBottom: k(skyBottom, const Color(0xFF18181C)),
+      sun: sun,
+      far: k(far, const Color(0xFF101013)),
+      near: near,
+      ground: ground,
+      road: road,
+      cloud: cloud,
+      night: night,
+      lit: lit,
+    );
+  }
+
+  /// El mismo momento del día para el modo oscuro: calle de asfalto gris neutro y cielo, sol de
+  /// la ciudad y banqueta en grises azulados (la ciudad se calcula a partir del cielo).
+  _Look grayed({required Color road}) => _Look(
+        skyTop: whitish(skyTop, .38, night),
+        skyMid: whitish(skyMid, .38, night),
+        skyBottom: whitish(skyBottom, .38, night),
+        sun: sun,
+        far: whitish(far, .38, night),
+        near: near,
+        ground: grayCool(ground, .95),
+        road: road,
+        cloud: grayCool(cloud, 1),
+        night: night,
+        lit: lit,
+      );
+}
+
+// Cielo de cada momento del día (igual en modo claro y oscuro): como siempre, oscuro arriba (el texto blanco de las
+// cabeceras se lee siempre) y con el color vivo en el horizonte, pero azul en lugar de rosa. De día el horizonte es
+// azul cielo; al amanecer y en la hora dorada se vuelve ámbar; al atardecer, naranja; al anochecer, un resto de
+// brasa; y de noche, azul marino. La ciudad cercana va en negro. (El campo `far` de cada paleta ya no se usa:
+// los edificios del fondo se calculan a partir del horizonte en `CoverScene.at`.)
 const _night = _Look(
-  skyTop: Color(0xFF0F0D0E), skyBottom: Color(0xFF3A2A31), sun: Color(0xFFFFF3F8),
+  skyTop: Color(0xFF0A0D18), skyMid: Color(0xFF111A30), skyBottom: Color(0xFF1B2A4A), sun: Color(0xFFF3F6FF),
   far: Color(0xFF2A2326), near: Color(0xFF141112), ground: Color(0xFF2A2A2C),
-  road: Color(0xFF110F10), cloud: Color(0x12F7B5CD), night: 1, lit: 1,
+  road: Color(0xFF110F10), cloud: Color(0x14B8C8F0), night: 1, lit: 1,
 );
 const _dawn = _Look(
-  skyTop: Color(0xFF2D2430), skyBottom: Color(0xFFF2A9C3), sun: Color(0xFFFFD6B0),
+  skyTop: Color(0xFF232B4D), skyMid: Color(0xFF5A6C9E), skyBottom: Color(0xFFF4B574), sun: Color(0xFFFFD6B0),
   far: Color(0xFF6B4A5E), near: Color(0xFF2A2126), ground: Color(0xFF9A9A9F),
-  road: Color(0xFF231A20), cloud: Color(0x66FFC9B8), night: .55, lit: .55,
+  road: Color(0xFF231A20), cloud: Color(0x66FFE0B8), night: .55, lit: .55,
 );
 const _morning = _Look(
-  skyTop: Color(0xFF3A2E36), skyBottom: Color(0xFFF7B5CD), sun: Color(0xFFFFEBC4),
+  skyTop: Color(0xFF2C3C5E), skyMid: Color(0xFF5C84B8), skyBottom: Color(0xFFA8D4F2), sun: Color(0xFFFFEBC4),
   far: Color(0xFF7A5568), near: Color(0xFF2B2327), ground: Color(0xFFBDBDC2),
   road: Color(0xFF231F20), cloud: Color(0x66FFFFFF), night: .05, lit: .08,
 );
 const _day = _Look(
-  skyTop: Color(0xFF40343C), skyBottom: Color(0xFFF7B5CD), sun: Color(0xFFFFF1D6),
-  far: Color(0xFF8A5F73), near: Color(0xFF231F20), ground: Color(0xFFBDBDC2),
+  skyTop: Color(0xFF4A8FE6), skyMid: Color(0xFF7EB9F8), skyBottom: Color(0xFFB3D7FF), sun: Color(0xFFFFF1D6),
+  far: Color(0xFF8A5F73), near: Color(0xFF231F20), ground: Color(0xFF9796BE),
   road: Color(0xFF231F20), cloud: Color(0x52FFFFFF), night: 0, lit: 0,
 );
 const _golden = _Look(
-  skyTop: Color(0xFF3D2E36), skyBottom: Color(0xFFF5A8C0), sun: Color(0xFFFFE2A8),
+  skyTop: Color(0xFF2D3B5E), skyMid: Color(0xFF6A86B0), skyBottom: Color(0xFFF1C583), sun: Color(0xFFFFE2A8),
   far: Color(0xFF7E5266), near: Color(0xFF231A1E), ground: Color(0xFFB0B0B5),
-  road: Color(0xFF231A1E), cloud: Color(0x66FFD9B8), night: .1, lit: .12,
+  road: Color(0xFF231A1E), cloud: Color(0x66FFE2B0), night: .1, lit: .12,
 );
 const _sunset = _Look(
-  skyTop: Color(0xFF2E2230), skyBottom: Color(0xFFE98AAE), sun: Color(0xFFFFC98A),
+  skyTop: Color(0xFF252A52), skyMid: Color(0xFF6A5486), skyBottom: Color(0xFFEE8A44), sun: Color(0xFFFFC98A),
   far: Color(0xFF5E3F52), near: Color(0xFF1E171B), ground: Color(0xFF8F8F94),
-  road: Color(0xFF1E161A), cloud: Color(0x70FFB59E), night: .3, lit: .4,
+  road: Color(0xFF1E161A), cloud: Color(0x70FFB67A), night: .3, lit: .4,
 );
 const _dusk = _Look(
-  skyTop: Color(0xFF1A1320), skyBottom: Color(0xFF9C5878), sun: Color(0xFFFFD0B0),
+  skyTop: Color(0xFF161B3A), skyMid: Color(0xFF363F73), skyBottom: Color(0xFF8A5240), sun: Color(0xFFFFD0B0),
   far: Color(0xFF3E2C3A), near: Color(0xFF1A1418), ground: Color(0xFF55555A),
-  road: Color(0xFF181216), cloud: Color(0x40E8A0C0), night: .78, lit: .9,
+  road: Color(0xFF181216), cloud: Color(0x40B5A8D8), night: .78, lit: .9,
 );
+
+// Modo oscuro: el cielo, las nubes y los edificios del fondo son los mismos (siguen la hora del día); solo la calle
+// pasa a un asfalto gris neutro.
+final _nightG = _night.grayed(road: const Color(0xFF0F0F0F));
+final _dawnG = _dawn.grayed(road: const Color(0xFF1F1F1F));
+final _morningG = _morning.grayed(road: const Color(0xFF212121));
+final _dayG = _day.grayed(road: const Color(0xFF212121));
+final _goldenG = _golden.grayed(road: const Color(0xFF1F1F1F));
+final _sunsetG = _sunset.grayed(road: const Color(0xFF1B1B1B));
+final _duskG = _dusk.grayed(road: const Color(0xFF161616));
 
 /// Todo lo que la portada necesita para dibujarse en un instante: colores, luz, posición del
 /// sol y de la luna y fiestas activas. Es una función continua del reloj, así que se puede
@@ -140,6 +212,7 @@ const _dusk = _Look(
 class CoverScene {
   const CoverScene({
     required this.skyTop,
+    required this.skyMid,
     required this.skyBottom,
     required this.sun,
     required this.far,
@@ -163,6 +236,10 @@ class CoverScene {
   });
 
   final Color skyTop;
+
+  /// Color intermedio del degradé (al 55 % de la altura del cielo): evita el gris apagado que sale
+  /// de mezclar directo el azul de arriba con el naranja del horizonte al amanecer y al atardecer.
+  final Color skyMid;
   final Color skyBottom;
   final Color sun;
   final Color far;
@@ -230,7 +307,9 @@ class CoverScene {
     Color gray(Color day, Color night) => Color.lerp(day, night, l.night)!;
     Color dim(Color c) => Color.lerp(c, const Color(0xFF1C1A1D), .12 * o + .12 * r)!;
     return _Look(
+      // Nublado o lluvia: el cielo se cubre y se apaga hacia el gris (de noche, casi negro).
       skyTop: Color.lerp(l.skyTop, gray(const Color(0xFF4A4650), const Color(0xFF1A1719)), o * .85)!,
+      skyMid: Color.lerp(l.skyMid, gray(const Color(0xFF7D7881), const Color(0xFF2A2525)), o * .85)!,
       skyBottom: Color.lerp(l.skyBottom, gray(const Color(0xFFA7A1A9), const Color(0xFF38312F)), o * .85)!,
       sun: l.sun,
       // La ciudad se apaga hacia el gris cuanto más tapado está el sol; con sol y lluvia (o poca nube)
@@ -253,19 +332,20 @@ class CoverScene {
 
   static double _smooth(double t) => t * t * (3 - 2 * t);
 
-  static _Look _lookAt(double h, double sr, double ss) {
+  static _Look _lookAt(double h, double sr, double ss, {bool gray = false}) {
+    _Look k(_Look pink, _Look grey) => gray ? grey : pink;
     final keys = <(double, _Look)>[
-      (sr - 1.2, _night),
-      (sr - .15, _dawn),
-      (sr + 1.2, _morning),
-      (sr + 3.0, _day),
-      (ss - 3.0, _day),
-      (ss - 1.0, _golden),
-      (ss + .1, _sunset),
-      (ss + .9, _dusk),
-      (ss + 1.8, _night),
+      (sr - 1.2, k(_night, _nightG)),
+      (sr - .15, k(_dawn, _dawnG)),
+      (sr + 1.2, k(_morning, _morningG)),
+      (sr + 3.0, k(_day, _dayG)),
+      (ss - 3.0, k(_day, _dayG)),
+      (ss - 1.0, k(_golden, _goldenG)),
+      (ss + .1, k(_sunset, _sunsetG)),
+      (ss + .9, k(_dusk, _duskG)),
+      (ss + 1.8, k(_night, _nightG)),
     ];
-    if (h <= keys.first.$1 || h >= keys.last.$1) return _night;
+    if (h <= keys.first.$1 || h >= keys.last.$1) return k(_night, _nightG);
     for (var i = 0; i < keys.length - 1; i++) {
       final (ta, la) = keys[i];
       final (tb, lb) = keys[i + 1];
@@ -274,14 +354,15 @@ class CoverScene {
         return _Look.lerp(la, lb, _smooth(t));
       }
     }
-    return _night;
+    return k(_night, _nightG);
   }
 
   /// La escena que corresponde al momento [now] (hora local del teléfono).
   factory CoverScene.at(DateTime now, {Weather? weather}) {
     final h = now.hour + now.minute / 60 + now.second / 3600;
     final (sr, ss) = sunTimes(now);
-    final look = _applyWeather(_lookAt(h, sr, ss), weather);
+    var look = _applyWeather(_lookAt(h, sr, ss, gray: darkBackground.value), weather);
+    if (darkBackground.value) look = look._nightBlack();
     final o = weather?.cloudiness ?? 0;
 
     // Sol: sale por la izquierda, sube y se pone por la derecha detrás de los edificios.
@@ -302,9 +383,13 @@ class CoverScene {
     final fest = Festival.on(now);
     return CoverScene(
       skyTop: look.skyTop,
+      skyMid: look.skyMid,
       skyBottom: look.skyBottom,
       sun: look.sun,
-      far: look.far,
+      // Edificios del fondo: la mezcla a partes iguales de los dos colores del degradé del cielo (el de arriba y el
+      // del horizonte). Así toman el tono del cielo a cualquier hora (azul de día, ámbar al amanecer, naranja al
+      // atardecer…), igual en modo claro y oscuro, y con el clima (nublado = grisáceos).
+      far: Color.lerp(look.skyTop, look.skyBottom, .5)!,
       near: look.near,
       ground: look.ground,
       road: look.road,
@@ -343,6 +428,7 @@ class CoverScene {
     double d(double x, double y) => _mix(x, y, t);
     return CoverScene(
       skyTop: c(a.skyTop, b.skyTop),
+      skyMid: c(a.skyMid, b.skyMid),
       skyBottom: c(a.skyBottom, b.skyBottom),
       sun: c(a.sun, b.sun),
       far: c(a.far, b.far),

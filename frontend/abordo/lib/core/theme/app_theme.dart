@@ -1,9 +1,9 @@
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'app_colors.dart';
+import 'app_fonts.dart';
 import 'page_transitions.dart';
 
 /// Medidas compartidas. Pensadas para dedos grandes y poca precisión (personas mayores):
@@ -28,11 +28,16 @@ TextStyle tabular(TextStyle? style) =>
     (style ?? const TextStyle()).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
 abstract final class AppTheme {
-  static final ThemeData light = _build(Brightness.light);
-  static final ThemeData dark = _build(Brightness.dark);
+  static ThemeData get light => _build(Brightness.light);
+  static ThemeData get dark => _build(Brightness.dark);
+
+  /// El "modo oscuro" de los ajustes: el tema claro con todo lo rosa en gris.
+  static ThemeData get grayBackground => _build(Brightness.light, gray: true);
 
   static TextTheme _textTheme(Color color) {
-    TextStyle f(double size, FontWeight weight, {double? height, double? spacing, bool tnum = false}) => GoogleFonts.plusJakartaSans(
+    // [display] = true usa Nunito (titulares); si no, DM Sans.
+    TextStyle f(double size, FontWeight weight, {double? height, double? spacing, bool tnum = false, bool display = false}) => TextStyle(
+          fontFamily: display ? AppFonts.display : AppFonts.body,
           fontSize: size,
           fontWeight: weight,
           height: height,
@@ -42,12 +47,12 @@ abstract final class AppTheme {
         );
 
     return TextTheme(
-      displayLarge: f(40, FontWeight.w800, height: 1.08, spacing: -1.0, tnum: true),
-      displayMedium: f(32, FontWeight.w800, height: 1.1, spacing: -.8, tnum: true),
-      displaySmall: f(26, FontWeight.w800, height: 1.15, spacing: -.5, tnum: true),
-      headlineLarge: f(24, FontWeight.w800, height: 1.2, spacing: -.4),
-      headlineMedium: f(22, FontWeight.w800, height: 1.2, spacing: -.3),
-      headlineSmall: f(18, FontWeight.w700, height: 1.25, spacing: -.2),
+      displayLarge: f(40, FontWeight.w800, height: 1.08, spacing: -1.0, tnum: true, display: true),
+      displayMedium: f(32, FontWeight.w800, height: 1.1, spacing: -.8, tnum: true, display: true),
+      displaySmall: f(26, FontWeight.w800, height: 1.15, spacing: -.5, tnum: true, display: true),
+      headlineLarge: f(24, FontWeight.w800, height: 1.2, spacing: -.4, display: true),
+      headlineMedium: f(22, FontWeight.w800, height: 1.2, spacing: -.3, display: true),
+      headlineSmall: f(18, FontWeight.w700, height: 1.25, spacing: -.2, display: true),
       titleLarge: f(16, FontWeight.w700, height: 1.3),
       titleMedium: f(14, FontWeight.w600, height: 1.35),
       titleSmall: f(13, FontWeight.w600, height: 1.35),
@@ -60,14 +65,16 @@ abstract final class AppTheme {
     );
   }
 
-  static ThemeData _build(Brightness brightness) {
+  static ThemeData _build(Brightness brightness, {bool gray = false}) {
     final isDark = brightness == Brightness.dark;
-    final p = isDark ? AppPalette.dark : AppPalette.light;
+    final p = gray ? AppPalette.gray : (isDark ? AppPalette.dark : AppPalette.light);
 
     // Los botones son negros con texto blanco (como los de la pantalla del pasajero).
     // Todos los botones son negros con texto blanco.
-    const primary = AppColors.ink;
-    const onPrimary = Colors.white;
+    // En modo oscuro (fondo negro) los botones son grises con texto negro; si no, desaparecerían.
+    final primary = isDark ? AppColors.gray : AppColors.ink;
+    final onPrimary = isDark ? AppColors.ink : Colors.white;
+    final surfaceColor = isDark ? p.card : p.background; // diálogos y hojas: sobre negro, una superficie gris muy oscura
 
     final scheme = ColorScheme(
       brightness: brightness,
@@ -75,7 +82,7 @@ abstract final class AppTheme {
       onPrimary: onPrimary,
       primaryContainer: p.accentSoft,
       onPrimaryContainer: p.text,
-      secondary: AppColors.pink,
+      secondary: (gray || isDark) ? AppColors.gray : AppColors.brandPink,
       onSecondary: AppColors.ink,
       secondaryContainer: p.accentSoft,
       onSecondaryContainer: p.text,
@@ -101,14 +108,15 @@ abstract final class AppTheme {
         );
 
     ButtonStyle blackButton(OutlinedBorder shape) => ButtonStyle(
-          backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? AppColors.ink.withOpacity(.38) : AppColors.ink),
-          foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? Colors.white.withOpacity(.6) : Colors.white),
+          backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? primary.withOpacity(.38) : primary),
+          foregroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? onPrimary.withOpacity(.6) : onPrimary),
           elevation: const WidgetStatePropertyAll(0),
           shape: WidgetStatePropertyAll(shape),
         );
 
     return ThemeData(
       useMaterial3: true,
+      fontFamily: AppFonts.body, // red de seguridad: cualquier texto sin estilo propio usa DM Sans
       brightness: brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: p.background,
@@ -119,16 +127,19 @@ abstract final class AppTheme {
       pageTransitionsTheme: pageTransitions,
       shadowColor: Colors.transparent,
       cardTheme: const CardThemeData(elevation: 0, shadowColor: Colors.transparent, surfaceTintColor: Colors.transparent),
-      dialogTheme: DialogThemeData(backgroundColor: p.background, elevation: 0, shadowColor: Colors.transparent, surfaceTintColor: Colors.transparent),
-      popupMenuTheme: PopupMenuThemeData(color: p.background, elevation: 0, shadowColor: Colors.transparent, surfaceTintColor: Colors.transparent),
+      dialogTheme: DialogThemeData(backgroundColor: surfaceColor, elevation: 0, shadowColor: Colors.transparent, surfaceTintColor: Colors.transparent),
+      popupMenuTheme: PopupMenuThemeData(color: surfaceColor, elevation: 0, shadowColor: Colors.transparent, surfaceTintColor: Colors.transparent),
       appBarTheme: AppBarTheme(
+        // Las barras superiores van al color del fondo, con texto e iconos de tinta. Las excepciones
+        // (Unidades y Choferes del dueño) piden su barra negra con `TabShell.topColor`.
         backgroundColor: p.background,
         foregroundColor: p.text,
+        systemOverlayStyle: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent),
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
         centerTitle: true,
-        titleTextStyle: text.headlineSmall,
+        titleTextStyle: text.headlineSmall?.copyWith(color: p.text),
         toolbarHeight: 60,
       ),
       // Campos claros y definidos: relleno de tarjeta, borde visible y foco marcado.
@@ -138,7 +149,7 @@ abstract final class AppTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         border: outline(p.text.withOpacity(.3)),
         enabledBorder: outline(p.text.withOpacity(.3)),
-        focusedBorder: outline(isDark ? AppColors.pink : AppColors.ink, 1.5),
+        focusedBorder: outline(isDark ? AppColors.gray : AppColors.ink, 1.5),
         errorBorder: outline(p.danger),
         focusedErrorBorder: outline(p.danger, 1.5),
         hintStyle: text.bodyLarge?.copyWith(color: p.muted.withOpacity(.75)),
@@ -153,10 +164,10 @@ abstract final class AppTheme {
       textButtonTheme: TextButtonThemeData(style: blackButton(const StadiumBorder())),
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-          backgroundColor: AppColors.ink,
-          foregroundColor: Colors.white,
-          disabledBackgroundColor: AppColors.ink.withOpacity(.3),
-          disabledForegroundColor: Colors.white.withOpacity(.6),
+          backgroundColor: primary,
+          foregroundColor: onPrimary,
+          disabledBackgroundColor: primary.withOpacity(.3),
+          disabledForegroundColor: onPrimary.withOpacity(.6),
           shape: const CircleBorder(),
         ),
       ),
@@ -165,13 +176,13 @@ abstract final class AppTheme {
         focusElevation: 0,
         hoverElevation: 0,
         highlightElevation: 0,
-        backgroundColor: AppColors.ink,
-        foregroundColor: Colors.white,
+        backgroundColor: primary,
+        foregroundColor: onPrimary,
         shape: const CircleBorder(),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: p.background,
-        modalBackgroundColor: p.background,
+        backgroundColor: surfaceColor,
+        modalBackgroundColor: surfaceColor,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
         dragHandleColor: p.borderStrong,
@@ -189,7 +200,7 @@ abstract final class AppTheme {
           (s) => text.labelMedium?.copyWith(color: s.contains(WidgetState.selected) ? p.text : p.muted),
         ),
         iconTheme: WidgetStateProperty.resolveWith(
-          (s) => IconThemeData(size: 24, color: s.contains(WidgetState.selected) ? (isDark ? AppColors.pink : AppColors.ink) : p.muted),
+          (s) => IconThemeData(size: 24, color: s.contains(WidgetState.selected) ? (isDark ? AppColors.gray : AppColors.ink) : p.muted),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -200,13 +211,13 @@ abstract final class AppTheme {
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: const WidgetStatePropertyAll(Colors.white),
-        trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? AppColors.success : p.switchOff),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbColor: WidgetStateProperty.resolveWith((s) => (gray || isDark) && s.contains(WidgetState.selected) ? AppColors.ink : Colors.white),
+        trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? ((gray || isDark) ? AppColors.gray : AppColors.success) : p.switchOff),
+        trackOutlineColor: WidgetStateProperty.resolveWith((s) => gray && s.contains(WidgetState.selected) ? AppColors.ink : Colors.transparent),
       ),
-      progressIndicatorTheme: ProgressIndicatorThemeData(color: isDark ? AppColors.pink : AppColors.ink),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: isDark ? AppColors.gray : AppColors.ink),
       dividerTheme: DividerThemeData(color: p.border, thickness: 1, space: 1),
-      textSelectionTheme: TextSelectionThemeData(cursorColor: isDark ? AppColors.pink : AppColors.ink, selectionHandleColor: AppColors.pinkDeep),
+      textSelectionTheme: TextSelectionThemeData(cursorColor: isDark ? AppColors.gray : AppColors.ink, selectionHandleColor: gray ? AppColors.graphite : (isDark ? AppColors.gray : AppColors.brandPinkDeep)),
       listTileTheme: const ListTileThemeData(contentPadding: EdgeInsets.zero),
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,

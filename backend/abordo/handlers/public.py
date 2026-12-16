@@ -1,4 +1,5 @@
 from .. import validation as v
+from ..config import MODES
 from ..context import get_ctx
 from ..errors import not_found
 from ..http import Router, created, make_handler, no_content, ok, optional_authenticate
@@ -19,7 +20,8 @@ def _bus_view(p):
 
 @router.route("GET", "/health", auth=None)
 def health(req, ctx):
-    return ok({"ok": True, "peyMode": ctx.config.pey.mode})
+    # `modes`: los modos de pago que este servidor ofrece (la app solo deja elegir los que están aquí).
+    return ok({"ok": True, "peyMode": ctx.config.pey.mode, "modes": [m for m in MODES if ctx.pey.has(m)]})
 
 
 @router.route("GET", "/api/public/routes", auth=None)
@@ -49,11 +51,12 @@ def unit_live(req, ctx):
 @router.route("GET", "/api/public/units/{code}", auth=None)
 def unit_info(req, ctx):
     code = v.validate(_code, req.params, "params")["code"]
+    mode = req.mode(ctx.config)
     r = ctx.repos
     u = r["units"].find_by_code(code)
     if not u or not u["active"]:
         raise not_found("No encontramos esa unidad. Revisa el número.")
-    payee = ctx.owners.payee(u["ownerId"])
+    payee = ctx.owners.payee(u["ownerId"], mode)
     in_service = r["shifts"].find_open_by_unit(u["id"]) is not None  # sin chofer con turno abierto no se puede pagar
     accepts = payee["canCharge"] and not u["suspended"] and in_service
     route = r["routes"].find_by_id(u["routeId"]) if u["routeId"] else None
@@ -72,7 +75,7 @@ def create_charge(req, ctx):
     body = v.validate(_charge_body, req.json())
     # Con sesión de pasajero el cobro queda en su historial; cualquier otro rol (o nadie) paga como anónimo.
     pid = user["id"] if user and user["role"] == "passenger" else None
-    return created(ctx.charges.create(code, payer_phone=body.get("payerPhone"), passenger_id=pid))
+    return created(ctx.charges.create(code, payer_phone=body.get("payerPhone"), passenger_id=pid, mode=req.mode(ctx.config)))
 
 
 @router.route("POST", "/api/public/charges/{id}/report", auth=None)

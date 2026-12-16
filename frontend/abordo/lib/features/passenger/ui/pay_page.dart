@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../../core/theme/app_tones.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -76,14 +77,14 @@ class PayPage extends ConsumerWidget {
         hero: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(paid ? 'Pago recibido' : 'Total a pagar', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+            Text(paid ? 'Pago recibido' : 'Total a pagar', style: text.bodyLarge?.copyWith(color: context.palette.muted)),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text(Money.format(charge.amountCents), style: text.displayMedium?.copyWith(color: AppColors.ink)),
+              child: Text(Money.format(charge.amountCents), style: text.displayMedium?.copyWith(color: context.inkColor)),
             ),
             const SizedBox(height: 2),
-            Text('${charge.unitLabel} · ${charge.route}', style: text.bodyLarge?.copyWith(color: AppColors.graphite)),
+            Text('${charge.unitLabel}\n${charge.route}', style: text.bodyLarge?.copyWith(color: context.palette.muted)),
           ],
         ),
         child: status.hasError && status.valueOrNull == null
@@ -120,6 +121,17 @@ class _Pending extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (charge.isDemo) ...[
+          AppCard(
+            shadow: false,
+            padding: const EdgeInsets.all(14),
+            child: Text(
+              'Modo demo: este cobro es simulado. Se marcará como pagado solo en unos segundos y no mueve dinero.',
+              style: text.bodyMedium,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (charge.paymentLink != null) ...[
           AppButton(label: 'Abrir mi app del banco', icon: AppIcons.bank, onPressed: () => _openBank(context)),
           const SizedBox(height: 16),
@@ -140,7 +152,7 @@ class _Pending extends StatelessWidget {
                     child: Container(
                       margin: const EdgeInsets.all(8),
                       padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Dimens.rMd)),
+                      decoration: const BoxDecoration(color: Colors.white),
                       child: QrImageView(data: charge.qrPayload!, size: 190, backgroundColor: Colors.white),
                     ),
                   ),
@@ -304,40 +316,15 @@ class _PaidState extends State<_Paid> {
           Text('Pagaste ${Money.format(charge.amountCents)}. Ya puedes subir.', style: text.titleMedium?.copyWith(color: p.muted), textAlign: TextAlign.center),
           const SizedBox(height: 22),
           TicketCard(
-            strip: Row(
-              children: [
-                Expanded(child: Text(charge.unitLabel, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
-                const SizedBox(width: 10),
-                Text(Money.format(charge.amountCents), style: tabular(text.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
-              ],
-            ),
-            top: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(charge.unitLabel, style: text.titleLarge),
-                      Text(charge.route, style: text.bodyMedium?.copyWith(color: p.muted)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                const BusImage(width: 110),
-              ],
-            ),
+            strip: TicketStrip(label: charge.unitLabel, trailing: Money.format(charge.amountCents), tabularTrailing: true),
+            top: TicketUnitHeader(label: charge.unitLabel, route: charge.route, trailing: const BusImage(width: 110)),
             details: TicketInfoGrid(items: [
               TicketInfo('FOLIO', _folio(charge), icon: AppIcons.receipt),
               TicketInfo('FECHA Y HORA', AppDates.dayTime(_paidAt), icon: AppIcons.calendar),
-              const TicketInfo('MÉTODO', 'CoDi · app de tu banco', icon: AppIcons.bank),
+              TicketInfo('MÉTODO', charge.isDemo ? 'Demo simulado' : 'CoDi desde la app de tu banco', icon: AppIcons.bank),
               const TicketInfo('ESTADO', 'Pagado', icon: AppIcons.checkCircle),
             ]),
-            bottom: Row(
-              children: [
-                Expanded(child: Text('Total pagado', style: text.bodyLarge?.copyWith(color: p.muted))),
-                Text(Money.format(charge.amountCents), style: tabular(text.headlineSmall)),
-              ],
-            ),
+            bottom: TicketTotalRow(amount: Money.format(charge.amountCents)),
             footer: TicketBarcode(seed: _folio(charge)),
           ),
           const SizedBox(height: 8),

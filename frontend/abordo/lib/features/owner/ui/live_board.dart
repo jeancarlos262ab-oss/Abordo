@@ -10,7 +10,6 @@ import '../../../core/utils/dates.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/route_info.dart';
 import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/pulse_dot.dart';
 import '../../../core/widgets/route_map.dart';
 import '../domain/owner_models.dart';
 import '../state/owner_providers.dart';
@@ -37,7 +36,7 @@ String liveSince(String isoUtc) {
 String liveTagForUnit(LiveShift? s) {
   if (s == null) return 'Libre';
   final who = s.driverName.split(' ').first;
-  return s.offRoute ? 'Fuera de ruta · $who' : 'En ruta · $who';
+  return s.offRoute ? 'Fuera de ruta: $who' : 'En ruta: $who';
 }
 
 /// Choferes que ya están manejando y cobrando, con lo que llevan en su turno y un mapa con su bus en 3D.
@@ -89,14 +88,12 @@ class _LiveSectionState extends ConsumerState<LiveSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionLabel(
-          'En vivo',
+          'Unidades en ruta',
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (n > 0) PulseDot(size: 6, color: context.inkColor),
-              const SizedBox(width: 2),
               Text(
-                n == 0 ? 'Nadie en turno' : (n == 1 ? '1 en ruta' : '$n en ruta'),
+                n == 0 ? 'Nadie en turno' : (n == 1 ? '1 chofer en turno' : '$n choferes en turno'),
                 style: text.labelMedium?.copyWith(color: muted),
               ),
             ],
@@ -204,7 +201,7 @@ class _LiveRow extends StatelessWidget {
     final muted = p.muted;
     final s = shift;
     final last = s.lastPaidAt;
-    final detail = last == null ? 'Sin cobros todavía' : '${s.count} ${s.count == 1 ? 'pasajero' : 'pasajeros'} · último ${liveAgo(last).toLowerCase()}';
+    final detail = last == null ? 'Sin cobros todavía' : '${s.count} ${s.count == 1 ? 'pasajero' : 'pasajeros'}, último ${liveAgo(last).toLowerCase()}';
     final gps = !s.hasGps ? 'Sin GPS todavía' : (s.noSignal ? 'Sin señal de GPS' : (s.offRoute ? 'Fuera de ruta' : null));
     final gpsColor = s.offRoute ? p.danger : muted;
     return Semantics(
@@ -249,10 +246,10 @@ class _LiveRow extends StatelessWidget {
                       children: [
                         Icon(AppIcons.bus, size: 14, color: muted),
                         const SizedBox(width: 5),
-                        Expanded(child: Text('${s.unitLabel} · ${s.route}', style: text.bodySmall?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        Expanded(child: Text('${s.unitLabel}, ${s.route}', style: text.bodySmall?.copyWith(color: muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
                       ],
                     ),
-                    Text('$detail · en turno ${liveSince(s.startedAt)}', style: text.bodySmall?.copyWith(color: muted), maxLines: 2, overflow: TextOverflow.ellipsis),
+                    Text('$detail, en turno ${liveSince(s.startedAt)}', style: text.bodySmall?.copyWith(color: muted), maxLines: 2, overflow: TextOverflow.ellipsis),
                     if (gps != null) Text(gps, style: text.labelMedium?.copyWith(color: gpsColor)),
                   ],
                 ),

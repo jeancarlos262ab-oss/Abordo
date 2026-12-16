@@ -6,3 +6,4 @@ cdk.out/
 infra/cdk.out/
 backend/layer/python/
 .env
+web/public/ABORDO.apk

@@ -1,10 +1,11 @@
 from .. import validation as v
 from ..context import get_ctx
 from ..http import Router, make_handler, no_content, ok
+from ..pagination import page_query
 
 router = Router(role="passenger")
 _account = v.obj({"holder": v.string(min=2, max=80, trim=True), "phone": v.phone_mx(), "bank": v.string(min=2, max=40, trim=True)})
-_limit = v.obj({"limit": v.default(v.integer(min=1, max=200, coerce=True), 50)})
+_page = v.obj(page_query(default_limit=30, max_limit=100))
 
 
 @router.route("GET", "/api/passenger/me")
@@ -25,13 +26,14 @@ def unlink(req, ctx):
 
 @router.route("GET", "/api/passenger/payments")
 def payments(req, ctx):
-    return ok(ctx.passengers.payments(req.user, v.validate(_limit, req.query, "query")["limit"]))
+    q = v.validate(_page, req.query, "query")
+    return ok(ctx.passengers.payments(req.user, q["limit"], req.mode(ctx.config), q["offset"]))
 
 
 @router.route("GET", "/api/passenger/trip")
 def trip(req, ctx):
     """Viaje en curso: tras pagar, el pasajero lo ve desde su cuenta hasta marcarlo como finalizado."""
-    return ok({"trip": ctx.charges.active_trip(req.user["id"])}, no_store=True)
+    return ok({"trip": ctx.charges.active_trip(req.user["id"], req.mode(ctx.config))}, no_store=True)
 
 
 handler = make_handler(router, get_ctx)

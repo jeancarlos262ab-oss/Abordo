@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import '../../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/widgets/dialogs.dart';
-import '../state/session_controller.dart';
 import '../../../core/theme/app_icons.dart';
+import '../../../core/widgets/dialogs.dart';
+import '../../../core/widgets/app_button.dart';
+import '../state/session_controller.dart';
 
 /// Pregunta antes de cerrar sesión y la cierra. Compartida por chofer y dueño.
 Future<void> confirmLogout(BuildContext context, WidgetRef ref) async {
@@ -18,17 +18,20 @@ Future<void> confirmLogout(BuildContext context, WidgetRef ref) async {
   if (ok) await ref.read(sessionProvider.notifier).logout();
 }
 
-/// Botón de salir: solo el icono, sin fondo, pensado para la cabecera rosa del chofer.
-class LogoutAction extends ConsumerWidget {
-  const LogoutAction({super.key});
+/// Botón "Cerrar sesión" al final de los ajustes de pasajero, dueño y chofer: aparte de las filas, para no tocarlo sin querer.
+class LogoutRow extends ConsumerWidget {
+  const LogoutRow({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 32),
+      child: AppButton(
+        label: 'Cerrar sesión',
+        icon: AppIcons.signOut,
+        kind: ButtonKind.secondary,
         onPressed: () => confirmLogout(context, ref),
-        tooltip: 'Salir',
-        iconSize: 28,
-        style: IconButton.styleFrom(backgroundColor: Colors.transparent, foregroundColor: AppColors.ink),
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        icon: const Icon(AppIcons.signOut),
-      );
+      ),
+    );
+  }
 }
